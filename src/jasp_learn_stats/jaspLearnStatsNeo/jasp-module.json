@@ -1,0 +1,27 @@
+{
+  "manifest_version": 1,
+  "name": "jaspLearnStatsNeo",
+  "title": "Learn Stats (NEO)",
+  "version": "0.1.0",
+  "runtime": "python",
+  "package": "jasp_learn_stats",
+  "protocol_version": 1,
+  "ui_api": 1,
+  "author": "JASP Team",
+  "maintainer": "JASP Team <info@jasp-stats.org>",
+  "website": "jasp-stats.org",
+  "license": "GPL (>= 2)",
+  "description": "Learn classical statistics with interactive distributions, Central Limit Theorem, Standard Error, Descriptives, Sample Variability, P Values, Confidence Intervals, Effect Sizes, and Decision Tree powered by NEO Python SDK and jasp-graphs.",
+  "analyses": [
+    "LSTnormDist",
+    "LSTbinomDist",
+    "LSTcentralLimitTheorem",
+    "LSTstandardError",
+    "LSTdescriptives",
+    "LSTsampleVariability",
+    "pValues",
+    "LSTconfidenceIntervals",
+    "LSeffectSizes",
+    "LSTdecisionTree"
+  ]
+}

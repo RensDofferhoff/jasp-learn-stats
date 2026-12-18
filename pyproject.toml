@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jasp-learn-stats"
+version = "0.1.0"
+description = "Learn classical statistics demonstrations and simulations for NEO JASP (Python SDK + jasp-graphs)."
+requires-python = ">=3.12"
+dependencies = [
+    "altair>=5.4",
+    "jasp-graphs",
+    "jasp-sdk",
+    "numpy>=2.0",
+    "polars>=1.15",
+    "scipy>=1.14",
+]
+
+[project.entry-points."jasp.modules"]
+jasp_learn_stats = "jasp_learn_stats:MODULE"
+
+[project.urls]
+Repository = "https://github.com/RensDofferhoff/jasp-learn-stats"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jasp_learn_stats"]

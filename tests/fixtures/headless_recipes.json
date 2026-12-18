@@ -1,0 +1,49 @@
+{
+  "default_dataset": null,
+  "analyses": {
+    "LSTnormDist": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTbinomDist": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTcentralLimitTheorem": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTstandardError": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTdescriptives": {
+      "dataset": "debug.csv",
+      "options": {
+        "lstDescDataType": "dataVariable",
+        "selectedVariable": "contNormal"
+      },
+      "allow_plot_only": true
+    },
+    "LSTsampleVariability": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "pValues": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTconfidenceIntervals": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSeffectSizes": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSTdecisionTree": {
+      "options": {},
+      "allow_plot_only": true
+    }
+  }
+}

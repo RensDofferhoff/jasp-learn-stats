@@ -204,15 +204,15 @@ def _skew_alpha(direction: str, intensity: str, *, for_plot: bool = False) -> fl
     return -mag if direction == "left" else mag
 
 
-@jasp.step(cache="auto")
+@jasp.step(cache="always")
 def _step_generate_and_sample(
     distribution: str,
-    mean: float,
-    sd: float,
-    range_val: float,
-    skew_dir: str,
-    skew_intensity: str,
-    binom_prob: float,
+    mean: float | None,
+    sd: float | None,
+    range_val: float | None,
+    skew_dir: str | None,
+    skew_intensity: str | None,
+    binom_prob: float | None,
     sample_size: int,
     sample_amount: int,
     seed: int,
@@ -223,20 +223,24 @@ def _step_generate_and_sample(
     pop_n = int(finite_pop_size) if finite_pop_size is not None else 100_000
 
     if distribution == "normal":
+        assert mean is not None and sd is not None
         raw = rng.normal(mean, sd, size=pop_n)
         s = float(np.std(raw, ddof=1)) if pop_n > 1 else 1.0
         pop = mean + sd * (raw - float(np.mean(raw))) / (s if s > 0 else 1.0)
     elif distribution == "uniform":
+        assert mean is not None and range_val is not None
         lo = mean - range_val / 2.0
         hi = mean + range_val / 2.0
         raw = rng.uniform(lo, hi, size=pop_n)
         pop = mean + (raw - float(np.mean(raw)))
     elif distribution == "skewed":
+        assert mean is not None and sd is not None and skew_dir is not None and skew_intensity is not None
         alpha = _skew_alpha(skew_dir, skew_intensity, for_plot=False)
         raw = stats.skewnorm.rvs(a=alpha, loc=mean, scale=sd, size=pop_n, random_state=rng)
         s = float(np.std(raw, ddof=1)) if pop_n > 1 else 1.0
         pop = mean + sd * (raw - float(np.mean(raw))) / (s if s > 0 else 1.0)
     elif distribution == "binomial":
+        assert binom_prob is not None
         n_ones = int(round(pop_n * binom_prob))
         n_ones = max(0, min(pop_n, n_ones))
         pop = np.concatenate([np.ones(n_ones, dtype=np.float64), np.full(pop_n - n_ones, 2.0)])
@@ -671,14 +675,15 @@ def lst_central_limit_theorem(
     data: jasp.Dataset, opts: LSTCentralLimitTheoremOptions
 ) -> jasp.Report:
     report = jasp.Report()
+    dist = opts.clt_parent_distribution
     sim = _step_generate_and_sample(
-        opts.clt_parent_distribution,
-        opts.clt_mean,
-        opts.clt_std_dev,
-        opts.clt_range,
-        opts.clt_skew_direction,
-        opts.clt_skew_intensity,
-        0.5,
+        dist,
+        (opts.clt_mean if dist != "binomial" else None),
+        (opts.clt_std_dev if dist in ("normal", "skewed") else None),
+        (opts.clt_range if dist == "uniform" else None),
+        (opts.clt_skew_direction if dist == "skewed" else None),
+        (opts.clt_skew_intensity if dist == "skewed" else None),
+        None,
         opts.clt_sample_size,
         opts.clt_sample_amount,
         opts.clt_sample_seed,
@@ -792,14 +797,15 @@ def lst_central_limit_theorem(
 @jasp.analysis("LSTstandardError")
 def lst_standard_error(data: jasp.Dataset, opts: LSTStandardErrorOptions) -> jasp.Report:
     report = jasp.Report()
+    dist = opts.clt_parent_distribution
     sim = _step_generate_and_sample(
-        opts.clt_parent_distribution,
-        opts.clt_mean,
-        opts.clt_std_dev,
-        opts.clt_range,
-        opts.clt_skew_direction,
-        opts.clt_skew_intensity,
-        0.5,
+        dist,
+        (opts.clt_mean if dist != "binomial" else None),
+        (opts.clt_std_dev if dist in ("normal", "skewed") else None),
+        (opts.clt_range if dist == "uniform" else None),
+        (opts.clt_skew_direction if dist == "skewed" else None),
+        (opts.clt_skew_intensity if dist == "skewed" else None),
+        None,
         opts.clt_sample_size,
         opts.clt_sample_amount,
         opts.clt_sample_seed,
@@ -986,14 +992,15 @@ def lst_sample_variability(
         )
         return report
 
+    dist = opts.clt_parent_distribution
     sim = _step_generate_and_sample(
-        opts.clt_parent_distribution,
-        opts.clt_mean,
-        opts.clt_std_dev,
-        opts.clt_range,
-        opts.clt_skew_direction,
-        opts.clt_skew_intensity,
-        opts.binom_prob,
+        dist,
+        (opts.clt_mean if dist != "binomial" else None),
+        (opts.clt_std_dev if dist in ("normal", "skewed") else None),
+        (opts.clt_range if dist == "uniform" else None),
+        (opts.clt_skew_direction if dist == "skewed" else None),
+        (opts.clt_skew_intensity if dist == "skewed" else None),
+        (opts.binom_prob if dist == "binomial" else None),
         opts.clt_sample_size,
         opts.clt_sample_amount,
         opts.clt_sample_seed,

@@ -152,40 +152,45 @@ class LSTDescriptivesOptions(BaseModel):
         return 30
 
 
-@jasp.step(cache="auto")
+@jasp.step(cache="always")
 def _step_sample_desc_random(
     dist_type: str,
-    disc_dist: str,
-    cont_dist: str,
+    disc_dist: str | None,
+    cont_dist: str | None,
     n: int,
     seed: int,
-    binom_n: int,
-    binom_p: float,
-    pois_lam: float,
-    sn_loc: float,
-    sn_scale: float,
-    sn_shape: float,
-    unif_lo: float,
-    unif_hi: float,
-    norm_mean: float,
-    norm_sd: float,
+    binom_n: int | None,
+    binom_p: float | None,
+    pois_lam: float | None,
+    sn_loc: float | None,
+    sn_scale: float | None,
+    sn_shape: float | None,
+    unif_lo: float | None,
+    unif_hi: float | None,
+    norm_mean: float | None,
+    norm_sd: float | None,
 ) -> np.ndarray:
     rng = np.random.default_rng(seed)
     if dist_type == "lstSampleDistDiscrete":
         if disc_dist == "binomialDist":
+            assert binom_n is not None and binom_p is not None
             return rng.binomial(binom_n, binom_p, size=n).astype(np.float64)
+        assert pois_lam is not None
         return rng.poisson(pois_lam, size=n).astype(np.float64)
     if cont_dist == "skewedNormal":
+        assert sn_loc is not None and sn_scale is not None and sn_shape is not None
         if sn_scale <= 0.0:
             return np.full(n, sn_loc, dtype=np.float64)
         return stats.skewnorm.rvs(
             a=sn_shape, loc=sn_loc, scale=sn_scale, size=n, random_state=rng
         ).astype(np.float64)
     if cont_dist == "uniform":
+        assert unif_lo is not None and unif_hi is not None
         lo, hi = min(unif_lo, unif_hi), max(unif_lo, unif_hi)
         if lo == hi:
             hi = lo + 1.0
         return rng.uniform(lo, hi, size=n).astype(np.float64)
+    assert norm_mean is not None and norm_sd is not None
     return rng.normal(norm_mean, norm_sd, size=n).astype(np.float64)
 
 
@@ -376,22 +381,28 @@ def lst_descriptives(data: jasp.Dataset, opts: LSTDescriptivesOptions) -> jasp.R
     var_label = "Observations"
 
     if opts.lst_desc_data_type == "dataRandom":
+        is_disc = opts.lst_desc_sample_dist_type == "lstSampleDistDiscrete"
+        is_binom = is_disc and opts.ls_desc_discrete_distributions == "binomialDist"
+        is_pois = is_disc and not is_binom
+        is_skew = (not is_disc) and opts.ls_desc_continuous_distributions == "skewedNormal"
+        is_unif = (not is_disc) and opts.ls_desc_continuous_distributions == "uniform"
+        is_norm = (not is_disc) and not is_skew and not is_unif
         values = _step_sample_desc_random(
             opts.lst_desc_sample_dist_type,
-            opts.ls_desc_discrete_distributions,
-            opts.ls_desc_continuous_distributions,
+            (opts.ls_desc_discrete_distributions if is_disc else None),
+            (opts.ls_desc_continuous_distributions if not is_disc else None),
             opts.lst_desc_sample_n,
             opts.lst_desc_sample_seed,
-            opts.binomial_n,
-            opts.binomial_p,
-            opts.poisson_lambda,
-            opts.skewed_normal_location,
-            opts.skewed_normal_scale,
-            opts.skewed_normal_shape,
-            opts.uniform_lower,
-            opts.uniform_upper,
-            opts.normal_mean,
-            opts.normal_sd,
+            (opts.binomial_n if is_binom else None),
+            (opts.binomial_p if is_binom else None),
+            (opts.poisson_lambda if is_pois else None),
+            (opts.skewed_normal_location if is_skew else None),
+            (opts.skewed_normal_scale if is_skew else None),
+            (opts.skewed_normal_shape if is_skew else None),
+            (opts.uniform_lower if is_unif else None),
+            (opts.uniform_upper if is_unif else None),
+            (opts.normal_mean if is_norm else None),
+            (opts.normal_sd if is_norm else None),
         )
     elif opts.lst_desc_data_type == "dataSequence":
         if not opts.lst_desc_data_sequence_input.strip():

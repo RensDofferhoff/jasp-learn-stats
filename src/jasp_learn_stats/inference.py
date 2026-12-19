@@ -217,20 +217,28 @@ def _pv_stat_from_p(null_dist: Any, alternative: str, p_val: float) -> float:
     return float(null_dist.ppf(p_val))
 
 
-@jasp.step(cache="auto")
-def _step_pv_simulate(
+@jasp.step(cache="always")
+def _step_pv_simulate_draws(
     distribution: str,
-    t_df: float,
+    t_df: float | None,
     loc_or_ncp: float,
     n_studies: int,
+    seed: int,
+) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    sim_d = _pv_dist(distribution, t_df if t_df is not None else 10.0, loc_or_ncp)
+    return np.asarray(sim_d.rvs(size=n_studies, random_state=rng), dtype=np.float64)
+
+
+def _summarize_pv_draws(
+    draws: np.ndarray,
+    distribution: str,
+    t_df: float,
     alpha: float,
     alternative: str,
-    seed: int,
 ) -> dict[str, Any]:
-    rng = np.random.default_rng(seed)
     null_d = _pv_dist(distribution, t_df, 0.0)
-    sim_d = _pv_dist(distribution, t_df, loc_or_ncp)
-    draws = np.asarray(sim_d.rvs(size=n_studies, random_state=rng), dtype=np.float64)
+    n_studies = len(draws)
     pvals = np.clip(_pv_p_from_stat(null_d, alternative, draws), 0.0, 1.0)
     sig_mask = pvals <= alpha
     n_sig = int(np.sum(sig_mask))
@@ -574,14 +582,16 @@ def p_values(data: jasp.Dataset, opts: PValuesOptions) -> jasp.Report:
     )
     if need_null_sim:
         null_seed = opts.seed + (10_000 if opts.null_simulate else 0) + (20_000 if opts.null_reset else 0)
-        sim_h0 = _step_pv_simulate(
+        eff_df = None if opts.distribution == "normal" else opts.t_df
+        draws_h0 = _step_pv_simulate_draws(
             opts.distribution,
-            opts.t_df,
+            eff_df,
             0.0,
             opts.null_studies,
-            opts.alpha,
-            opts.alternative,
             null_seed,
+        )
+        sim_h0 = _summarize_pv_draws(
+            draws_h0, opts.distribution, opts.t_df, opts.alpha, opts.alternative
         )
         if opts.null_freq_table:
             report.table(
@@ -632,14 +642,16 @@ def p_values(data: jasp.Dataset, opts: PValuesOptions) -> jasp.Report:
     if need_alt_sim:
         alt_loc = opts.normal_mean if opts.distribution == "normal" else opts.t_ncp
         alt_seed = opts.seed + 50_000 + (10_000 if opts.alt_simulate else 0) + (20_000 if opts.alt_reset else 0)
-        sim_ha = _step_pv_simulate(
+        eff_df = None if opts.distribution == "normal" else opts.t_df
+        draws_ha = _step_pv_simulate_draws(
             opts.distribution,
-            opts.t_df,
+            eff_df,
             alt_loc,
             opts.alt_studies,
-            opts.alpha,
-            opts.alternative,
             alt_seed,
+        )
+        sim_ha = _summarize_pv_draws(
+            draws_ha, opts.distribution, opts.t_df, opts.alpha, opts.alternative
         )
         if opts.alt_freq_table:
             report.table(
@@ -691,26 +703,50 @@ def p_values(data: jasp.Dataset, opts: PValuesOptions) -> jasp.Report:
 # ── Confidence Intervals Cached Steps & Plots ────────────────────────────────
 
 
-@jasp.step(cache="auto")
-def _step_simulate_confidence_intervals(
+def _simulate_ci_draws_impl(
     mu: float,
     sigma: float,
     n: int,
-    ci_level: float,
     n_reps: int,
     seed: int,
-) -> dict[str, Any]:
+) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(seed)
     samples = rng.normal(mu, sigma, size=(n_reps, n))
     means = np.mean(samples, axis=1)
     sds = np.std(samples, axis=1, ddof=1)
+    return {
+        "samples": samples,
+        "means": means,
+        "sds": sds,
+    }
+
+
+@jasp.step(cache="always")
+def _step_simulate_confidence_intervals(
+    mu: float,
+    sigma: float,
+    n: int,
+    n_reps: int,
+    seed: int,
+) -> dict[str, np.ndarray]:
+    return _simulate_ci_draws_impl(mu, sigma, n, n_reps, seed)
+
+
+def _summarize_ci_draws(
+    draws: dict[str, np.ndarray],
+    mu: float,
+    n: int,
+    ci_level: float,
+) -> dict[str, Any]:
+    means = draws["means"]
+    sds = draws["sds"]
     ses = sds / math.sqrt(n)
     t_crit = float(stats.t.ppf(1.0 - (1.0 - ci_level) / 2.0, df=n - 1))
     lowers = means - t_crit * ses
     uppers = means + t_crit * ses
     covered = (mu > lowers) & (mu < uppers)
     return {
-        "samples": samples,
+        "samples": draws["samples"],
         "means": means,
         "sds": sds,
         "lowers": lowers,
@@ -949,13 +985,16 @@ def lst_confidence_intervals(
             report.plot("plots/empirical_raincloud", title=f"Data Distribution — {var_label}", spec_or_chart=rc, width=480, height=280)
 
     eff_seed = opts.seed if opts.set_seed else 1
-    sim = _step_simulate_confidence_intervals(
+    ci_fn = _step_simulate_confidence_intervals if opts.set_seed else _simulate_ci_draws_impl
+    ci_draws = ci_fn(
         opts.mu,
         opts.sigma,
         opts.n,
-        opts.confidence_interval_interval,
         opts.n_reps,
         eff_seed,
+    )
+    sim = _summarize_ci_draws(
+        ci_draws, opts.mu, opts.n, opts.confidence_interval_interval
     )
 
     report.table(

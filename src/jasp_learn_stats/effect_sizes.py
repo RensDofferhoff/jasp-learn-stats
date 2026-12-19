@@ -107,8 +107,7 @@ class LSEffectSizesOptions(BaseModel):
 # ── Cached Simulation Steps ──────────────────────────────────────────────────
 
 
-@jasp.step(cache="auto")
-def _step_simulate_delta(
+def _simulate_delta_impl(
     mu_c: float,
     delta: float,
     sigma: float,
@@ -135,8 +134,18 @@ def _step_simulate_delta(
     }
 
 
-@jasp.step(cache="auto")
-def _step_simulate_rho(
+@jasp.step(cache="always")
+def _step_simulate_delta(
+    mu_c: float,
+    delta: float,
+    sigma: float,
+    n: int,
+    seed: int,
+) -> dict[str, Any]:
+    return _simulate_delta_impl(mu_c, delta, sigma, n, seed)
+
+
+def _simulate_rho_impl(
     mu1: float,
     mu2: float,
     sigma1: float,
@@ -171,8 +180,20 @@ def _step_simulate_rho(
     return {"x": x, "y": y, "r_sim": r_sim, "r_lo": r_lo, "r_hi": r_hi}
 
 
-@jasp.step(cache="auto")
-def _step_simulate_phi(
+@jasp.step(cache="always")
+def _step_simulate_rho(
+    mu1: float,
+    mu2: float,
+    sigma1: float,
+    sigma2: float,
+    rho: float,
+    n: int,
+    seed: int,
+) -> dict[str, Any]:
+    return _simulate_rho_impl(mu1, mu2, sigma1, sigma2, rho, n, seed)
+
+
+def _simulate_phi_impl(
     a_prob: float,
     b_prob: float,
     c_prob: float,
@@ -237,6 +258,18 @@ def _step_simulate_phi(
         "rr": (rr_est, rr_ci[0], rr_ci[1]),
         "rd": (rd_est, rd_ci[0], rd_ci[1]),
     }
+
+
+@jasp.step(cache="always")
+def _step_simulate_phi(
+    a_prob: float,
+    b_prob: float,
+    c_prob: float,
+    d_prob: float,
+    n: int,
+    seed: int,
+) -> dict[str, Any]:
+    return _simulate_phi_impl(a_prob, b_prob, c_prob, d_prob, n, seed)
 
 
 # ── Delta Helpers & Plots ────────────────────────────────────────────────────
@@ -362,7 +395,8 @@ def _run_delta_mode(report: jasp.Report, opts: LSEffectSizesOptions) -> None:
     sim: dict[str, Any] | None = None
     if opts.simulate_data:
         eff_seed = opts.seed if opts.set_seed else 1
-        sim = _step_simulate_delta(opts.mu_c, delta, opts.sigma, opts.simulate_data_n, eff_seed)
+        delta_fn = _step_simulate_delta if opts.set_seed else _simulate_delta_impl
+        sim = delta_fn(opts.mu_c, delta, opts.sigma, opts.simulate_data_n, eff_seed)
 
     # Plots
     q_lo = min(
@@ -595,7 +629,8 @@ def _run_rho_mode(report: jasp.Report, opts: LSEffectSizesOptions) -> None:
     sim: dict[str, Any] | None = None
     if opts.simulate_data:
         eff_seed = opts.seed if opts.set_seed else 1
-        sim = _step_simulate_rho(
+        rho_fn = _step_simulate_rho if opts.set_seed else _simulate_rho_impl
+        sim = rho_fn(
             opts.mu1, opts.mu2, opts.sigma1, opts.sigma2, rho, opts.simulate_data_n, eff_seed
         )
 
@@ -806,7 +841,8 @@ def _run_phi_mode(report: jasp.Report, opts: LSEffectSizesOptions) -> None:
     sim: dict[str, Any] | None = None
     if opts.simulate_data:
         eff_seed = opts.seed if opts.set_seed else 1
-        sim = _step_simulate_phi(a, b, c, d, opts.simulate_data_n, eff_seed)
+        phi_fn = _step_simulate_phi if opts.set_seed else _simulate_phi_impl
+        sim = phi_fn(a, b, c, d, opts.simulate_data_n, eff_seed)
 
     # Plots
     if opts.plot_combine and sim is not None:

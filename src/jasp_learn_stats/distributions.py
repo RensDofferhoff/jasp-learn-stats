@@ -1181,12 +1181,12 @@ def lst_norm_dist(data: jasp.Dataset, opts: LSTNormDistOptions) -> jasp.Report:
             title="Formula",
         )
 
-    # Optional simulated output column into loaded dataset
+    # Optional simulated output (column into active dataset, or new workspace dataset when 0-row/0-input)
     if opts.new_variable_name:
-        if data.num_rows > 0:
+        seed_val = opts.seed + (1000 if opts.simulate_now else 0)
+        rng = np.random.default_rng(seed_val)
+        if data is not None and data.num_rows > 0:
             n_gen = min(max(1, opts.sample_size), data.base_rows) if opts.sample_size > 0 else data.base_rows
-            seed_val = opts.seed + (1000 if opts.simulate_now else 0)
-            rng = np.random.default_rng(seed_val)
             draws = rng.normal(opts.mu, sd, size=n_gen)
             rids = list(range(n_gen)) if n_gen != data.base_rows else None
             report.output_column(
@@ -1199,11 +1199,16 @@ def lst_norm_dist(data: jasp.Dataset, opts: LSTNormDistOptions) -> jasp.Report:
                 description=f"Simulated Normal(mu={opts.mu}, sd={sd}) sample",
             )
         else:
-            report.callout(
-                "generate_requires_rows",
-                "Generating a simulated column into the workspace requires an active dataset with at least 1 row.",
-                level="info",
-                title="Generate Variable",
+            n_gen = max(1, int(opts.sample_size)) if opts.sample_size > 0 else 100
+            draws = rng.normal(opts.mu, sd, size=n_gen)
+            col_name = opts.new_variable_name.strip() or "sample"
+            report.output_dataset(
+                "simulated_normal_dataset",
+                title=f"Normal Distribution ({col_name})",
+                data=pl.DataFrame({col_name: draws}),
+                description=f"Simulated {n_gen}-row Normal(mu={opts.mu}, sd={sd}) sample (seed={opts.seed}).",
+                column_types={col_name: "scale"},
+                commit="manual",
             )
 
     # Variable-input mode
@@ -1494,10 +1499,10 @@ def lst_binom_dist(data: jasp.Dataset, opts: LSTBinomDistOptions) -> jasp.Report
         )
 
     if opts.new_variable_name:
-        if data.num_rows > 0:
+        seed_val = opts.seed + (1000 if opts.simulate_now else 0)
+        rng = np.random.default_rng(seed_val)
+        if data is not None and data.num_rows > 0:
             n_gen = min(max(1, opts.sample_size), data.base_rows) if opts.sample_size > 0 else data.base_rows
-            seed_val = opts.seed + (1000 if opts.simulate_now else 0)
-            rng = np.random.default_rng(seed_val)
             draws = rng.binomial(opts.size, opts.prob, size=n_gen)
             rids = list(range(n_gen)) if n_gen != data.base_rows else None
             report.output_column(
@@ -1510,11 +1515,16 @@ def lst_binom_dist(data: jasp.Dataset, opts: LSTBinomDistOptions) -> jasp.Report
                 description=f"Simulated Binomial(n={opts.size}, p={opts.prob}) sample",
             )
         else:
-            report.callout(
-                "generate_requires_rows",
-                "Generating a simulated column into the workspace requires an active dataset with at least 1 row.",
-                level="info",
-                title="Generate Variable",
+            n_gen = max(1, int(opts.sample_size)) if opts.sample_size > 0 else 100
+            draws = rng.binomial(opts.size, opts.prob, size=n_gen)
+            col_name = opts.new_variable_name.strip() or "sample"
+            report.output_dataset(
+                "simulated_binomial_dataset",
+                title=f"Binomial Distribution ({col_name})",
+                data=pl.DataFrame({col_name: draws}),
+                description=f"Simulated {n_gen}-row Binomial(n={opts.size}, p={opts.prob}) sample (seed={opts.seed}).",
+                column_types={col_name: "scale"},
+                commit="manual",
             )
 
     if opts.variable:

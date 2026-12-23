@@ -1339,3 +1339,23 @@ def test_ls_py_p2_1_and_p2_3_mle_fit_plot_tooltips_and_z_crit() -> None:
     assert sim["or"][1] == pytest.approx(math.exp(log_or - z_crit * se_or), rel=1e-12)
     assert sim["or"][2] == pytest.approx(math.exp(log_or + z_crit * se_or), rel=1e-12)
 
+
+def test_lst_distributions_empty_dataset_emits_output_dataset() -> None:
+    """When active dataset is empty/0-row, LSTnormDist & LSTbinomDist emit a live output_dataset()."""
+    r_norm = jasp.testing.run(
+        lst_norm_dist,
+        _empty_df(),
+        {"newVariableName": "sim_norm_0", "sampleSize": 60, "seed": 11},
+    )
+    df_n = r_norm.output_dataset("simulated_normal_dataset")
+    assert df_n.height == 60 and df_n.columns == ["sim_norm_0"]
+
+    r_binom = jasp.testing.run(
+        lst_binom_dist,
+        _empty_df(),
+        {"newVariableName": "sim_binom_0", "sampleSize": 40, "size": 10, "prob": 0.4, "seed": 11},
+    )
+    df_b = r_binom.output_dataset("simulated_binomial_dataset")
+    assert df_b.height == 40 and df_b.columns == ["sim_binom_0"]
+
+

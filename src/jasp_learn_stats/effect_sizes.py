@@ -8,100 +8,78 @@ from typing import Any, Literal
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from scipy import stats
 
 import jasp
 import jasp_graphs as jg
 
 from ._common import (
-    coerce_int_seed,
     histogram_bin_edges,
     noncentral_t_ci_for_d,
-    normalize_percent_prob,
     phi_ci,
-    unwrap_qml,
 )
 
 
-class LSEffectSizesOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    effect_size: Literal["delta", "rho", "phi"] = Field(
-        default="delta", alias="effectSize"
-    )
+class LSEffectSizesOptions(jasp.OptionsModel):
+    effect_size: Literal["delta", "rho", "phi"] = "delta"
 
     # Cohen's delta
-    effect_size_value_delta: float = Field(default=0.5, alias="effectSizeValueDelta")
-    mu_c: float = Field(default=0.0, alias="muC")
-    mu_e: float = Field(default=0.0, alias="muE")
-    sigma: float = Field(default=1.0, gt=0.0)
+    effect_size_value_delta: jasp.QmlFloat = 0.5
+    mu_c: jasp.QmlFloat = 0.0
+    mu_e: jasp.QmlFloat = 0.0
+    sigma: jasp.QmlFloat = Field(default=1.0, gt=0.0)
 
     # Pearson's rho
-    effect_size_value_rho: float = Field(
-        default=0.5, ge=-1.0, le=1.0, alias="effectSizeValueRho"
-    )
-    mu1: float = 0.0
-    mu2: float = 0.0
-    sigma1: float = Field(default=1.0, gt=0.0)
-    sigma2: float = Field(default=1.0, gt=0.0)
+    effect_size_value_rho: jasp.QmlFloat = Field(default=0.5, ge=-1.0, le=1.0)
+    mu1: jasp.QmlFloat = 0.0
+    mu2: jasp.QmlFloat = 0.0
+    sigma1: jasp.QmlFloat = Field(default=1.0, gt=0.0)
+    sigma2: jasp.QmlFloat = Field(default=1.0, gt=0.0)
 
     # Contingency phi
-    effect_size_value_phi: float = Field(
-        default=0.5, ge=-1.0, le=1.0, alias="effectSizeValuePhi"
-    )
-    p_x: float = Field(default=0.5, gt=0.0, lt=1.0, alias="pX")
-    p_y: float = Field(default=0.5, gt=0.0, lt=1.0, alias="pY")
-    p_x1_y1: float = Field(default=0.25, ge=0.0, alias="pX1Y1")
-    p_x1_y0: float = Field(default=0.25, ge=0.0, alias="pX1Y0")
-    p_x0_y1: float = Field(default=0.25, ge=0.0, alias="pX0Y1")
-    p_x0_y0: float = Field(default=0.25, ge=0.0, alias="pX0Y0")
+    effect_size_value_phi: jasp.QmlFloat = Field(default=0.5, ge=-1.0, le=1.0)
+    p_x: jasp.QmlFloat = Field(default=0.5, gt=0.0, lt=1.0)
+    p_y: jasp.QmlFloat = Field(default=0.5, gt=0.0, lt=1.0)
+    p_x1_y1: jasp.QmlFloat = Field(default=0.25, ge=0.0)
+    p_x1_y0: jasp.QmlFloat = Field(default=0.25, ge=0.0)
+    p_x0_y1: jasp.QmlFloat = Field(default=0.25, ge=0.0)
+    p_x0_y0: jasp.QmlFloat = Field(default=0.25, ge=0.0)
 
-    explanatory_texts: bool = Field(default=False, alias="explanatoryTexts")
-    simulate_data: bool = Field(default=False, alias="simulateData")
-    simulate_data_n: int = Field(default=100, ge=0, le=100_000, alias="simulateDataN")
+    explanatory_texts: jasp.QmlBool = False
+    simulate_data: jasp.QmlBool = False
+    simulate_data_n: jasp.QmlInt = Field(default=100, ge=0, le=100_000)
 
     # Additional statistics
-    delta_cohens_u3: bool = Field(default=False, alias="deltaCohensU3")
-    delta_overlap: bool = Field(default=False, alias="deltaOverlap")
-    delta_prob_super: bool = Field(
+    delta_cohens_u3: jasp.QmlBool = False
+    delta_overlap: jasp.QmlBool = False
+    delta_prob_super: jasp.QmlBool = Field(
         default=False, alias="deltaProbabilityOfSuperiority"
     )
-    delta_nnt: bool = Field(default=False, alias="deltaNumberNeededToTreat")
-    event_rate: float = Field(default=0.5, ge=0.0, le=1.0, alias="eventRate")
+    delta_nnt: jasp.QmlBool = Field(default=False, alias="deltaNumberNeededToTreat")
+    event_rate: jasp.QmlProportion = Field(default=0.5, ge=0.0, le=1.0)
 
-    rho_shared_variance: bool = Field(default=False, alias="rhoSharedVariance")
+    rho_shared_variance: jasp.QmlBool = False
 
-    phi_or: bool = Field(default=False, alias="phiOR")
-    phi_rr: bool = Field(default=False, alias="phiRR")
-    phi_rd: bool = Field(default=False, alias="phiRD")
+    phi_or: jasp.QmlBool = Field(default=False, alias="phiOR")
+    phi_rr: jasp.QmlBool = Field(default=False, alias="phiRR")
+    phi_rd: jasp.QmlBool = Field(default=False, alias="phiRD")
 
     # Plot options
-    plot_combine: bool = Field(default=False, alias="plotCombine")
-    plot_delta_raincloud: bool = Field(default=False, alias="plotDeltaRaincloud")
-    plot_rho_regression: bool = Field(default=False, alias="plotRhoRegression")
-    plot_phi_mosaic: bool = Field(default=False, alias="plotPhiMosaic")
-    plot_phi_proportions: bool = Field(default=False, alias="plotPhiProportions")
+    plot_combine: jasp.QmlBool = False
+    plot_delta_raincloud: jasp.QmlBool = False
+    plot_rho_regression: jasp.QmlBool = False
+    plot_phi_mosaic: jasp.QmlBool = False
+    plot_phi_proportions: jasp.QmlBool = False
 
-    set_seed: bool = Field(default=False, alias="setSeed")
-    seed: int = 1
-    input_population: bool = Field(default=False, alias="inputPopulation")
+    set_seed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    input_population: jasp.QmlBool = False
 
-    @model_validator(mode="before")
+    @field_validator("seed", mode="after")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
-        for k in ("eventRate", "event_rate"):
-            if k in out:
-                out[k] = normalize_percent_prob(out[k])
-        return out
-
-    @field_validator("seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
 
 # ── Cached Simulation Steps ──────────────────────────────────────────────────

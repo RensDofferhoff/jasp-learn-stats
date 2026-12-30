@@ -9,45 +9,34 @@ from typing import Any, Literal
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from scipy import stats
 
 import jasp
 
 from ._common import (
-    coerce_int_seed,
-    coerce_single_str,
     extract_numeric_column,
     histogram_bin_edges,
     prebinned_histogram_chart,
     promote_radio_names,
     r_quantile,
     stacked_dotplot_coords,
-    unwrap_qml,
 )
 
 
-class LSTDescriptivesOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    lst_desc_data_type: Literal["dataSequence", "dataRandom", "dataVariable"] = Field(
-        default="dataSequence", alias="lstDescDataType"
-    )
-    lst_desc_sample_n: int = Field(default=100, ge=1, le=50_000, alias="lstDescSampleN")
-    lst_desc_sample_seed: int = Field(default=123, alias="lstDescSampleSeed")
-    lst_desc_sample_dist_type: Literal["lstSampleDistDiscrete", "lstSampleDistCont"] = Field(
-        default="lstSampleDistDiscrete", alias="lstDescSampleDistType"
-    )
+class LSTDescriptivesOptions(jasp.OptionsModel):
+    lst_desc_data_type: Literal["dataSequence", "dataRandom", "dataVariable"] = "dataSequence"
+    lst_desc_sample_n: jasp.QmlInt = Field(default=100, ge=1, le=50_000)
+    lst_desc_sample_seed: jasp.QmlInt = 123
+    lst_desc_sample_dist_type: Literal["lstSampleDistDiscrete", "lstSampleDistCont"] = "lstSampleDistDiscrete"
     ls_desc_discrete_distributions: Literal["binomialDist", "poissonDist"] = Field(
         default="binomialDist", alias="LSdescDiscreteDistributions"
     )
     ls_desc_continuous_distributions: Literal["skewedNormal", "uniform", "normal"] = Field(
         default="skewedNormal", alias="LSdescContinuousDistributions"
     )
-    lst_desc_data_sequence_input: str = Field(
-        default="", alias="lstDescDataSequenceInput"
-    )
-    selected_variable: str = Field(default="", alias="selectedVariable")
+    lst_desc_data_sequence_input: jasp.QmlStr = ""
+    selected_variable: jasp.QmlVar = ""
 
     ls_desc_statistics: Literal[
         "LSdescMean",
@@ -69,48 +58,46 @@ class LSTDescriptivesOptions(BaseModel):
     opt_ls_desc_sd: bool | None = Field(default=None, alias="LSdescSD")
     opt_none: bool | None = Field(default=None, alias="none")
 
-    ls_desc_explanation: bool = Field(default=False, alias="LSdescExplanation")
-    ls_desc_hist_bar: bool = Field(default=False, alias="LSdescHistBar")
+    ls_desc_explanation: jasp.QmlBool = Field(default=False, alias="LSdescExplanation")
+    ls_desc_hist_bar: jasp.QmlBool = Field(default=False, alias="LSdescHistBar")
     ls_desc_hist_count_or_dens: Literal["LSdescHistCount", "LSdescHistDens"] = Field(
         default="LSdescHistCount", alias="LSdescHistCountOrDens"
     )
     opt_ls_desc_hist_count: bool | None = Field(default=None, alias="LSdescHistCount")
     opt_ls_desc_hist_dens: bool | None = Field(default=None, alias="LSdescHistDens")
 
-    ls_desc_hist_bar_rugs: bool = Field(default=True, alias="LSdescHistBarRugs")
-    desc_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = Field(
-        default="sturges", alias="descBinWidthType"
-    )
-    desc_number_of_bins: int = Field(default=30, ge=3, le=10_000, alias="descNumberOfBins")
-    ls_desc_dot_plot: bool = Field(default=True, alias="LSdescDotPlot")
-    ls_desc_dot_plot_rugs: bool = Field(default=True, alias="LSdescDotPlotRugs")
-    desc_color_palette: str = Field(default="colorblind", alias="descColorPalette")
+    ls_desc_hist_bar_rugs: jasp.QmlBool = Field(default=True, alias="LSdescHistBarRugs")
+    desc_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = "sturges"
+    desc_number_of_bins: jasp.QmlInt = Field(default=30, ge=3, le=10_000)
+    ls_desc_dot_plot: jasp.QmlBool = Field(default=True, alias="LSdescDotPlot")
+    ls_desc_dot_plot_rugs: jasp.QmlBool = Field(default=True, alias="LSdescDotPlotRugs")
+    desc_color_palette: jasp.QmlStr = "colorblind"
 
-    binomial_p: float = Field(
+    binomial_p: jasp.QmlFloat = Field(
         default=0.5, ge=0.0, le=1.0, alias="binomialDistributionSuccessProbability"
     )
-    binomial_n: int = Field(default=10, ge=1, alias="binomialDistributionNumberOfTrials")
-    poisson_lambda: float = Field(default=1.0, ge=0.0, alias="poissonDistributionLambda")
-    skewed_normal_location: float = Field(
+    binomial_n: jasp.QmlInt = Field(default=10, ge=1, alias="binomialDistributionNumberOfTrials")
+    poisson_lambda: jasp.QmlFloat = Field(default=1.0, ge=0.0, alias="poissonDistributionLambda")
+    skewed_normal_location: jasp.QmlFloat = Field(
         default=0.0, alias="skewedNormalDistributionLocation"
     )
-    skewed_normal_scale: float = Field(
+    skewed_normal_scale: jasp.QmlFloat = Field(
         default=1.0, ge=0.0, alias="skewedNormalDistributionScale"
     )
-    skewed_normal_shape: float = Field(
+    skewed_normal_shape: jasp.QmlFloat = Field(
         default=100.0, alias="skewedNormalDistributionShape"
     )
-    uniform_lower: float = Field(default=0.0, alias="uniformDistributionLowerBound")
-    uniform_upper: float = Field(default=5.0, alias="uniformDistributionUpperBound")
-    normal_mean: float = Field(default=0.0, alias="normalDistributionMean")
-    normal_sd: float = Field(default=10.0, ge=0.0, alias="normalDistributionStdDev")
+    uniform_lower: jasp.QmlFloat = Field(default=0.0, alias="uniformDistributionLowerBound")
+    uniform_upper: jasp.QmlFloat = Field(default=5.0, alias="uniformDistributionUpperBound")
+    normal_mean: jasp.QmlFloat = Field(default=0.0, alias="normalDistributionMean")
+    normal_sd: jasp.QmlFloat = Field(default=10.0, ge=0.0, alias="normalDistributionStdDev")
 
     @model_validator(mode="before")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
+    def _promote_radios(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
+        out = dict(data)
         promote_radio_names(
             out,
             "LSdescStatistics",
@@ -125,31 +112,22 @@ class LSTDescriptivesOptions(BaseModel):
         )
         return out
 
-    @field_validator("selected_variable", "lst_desc_data_sequence_input", mode="before")
+    @field_validator("lst_desc_sample_seed", mode="after")
     @classmethod
-    def _v_str(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("lst_desc_sample_seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=123)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
     @field_validator("lst_desc_sample_n", "binomial_n", mode="before")
     @classmethod
-    def _v_int(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(1, int(round(float(val))))
-        return 10
+    def _v_pos_int(cls, v: Any) -> int:
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 10 if parsed is None else max(1, parsed)
 
     @field_validator("desc_number_of_bins", mode="before")
     @classmethod
     def _v_bins(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(3, min(10_000, int(round(float(val)))))
-        return 30
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 30 if parsed is None else max(3, min(10_000, parsed))
 
 
 @jasp.step(cache="always")

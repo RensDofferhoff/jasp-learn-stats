@@ -8,89 +8,64 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from scipy import stats
 
 import jasp
 
 from ._common import (
-    coerce_int_seed,
     histogram_bin_edges,
     prebinned_histogram_chart,
     promote_radio_names,
     stacked_dotplot_coords,
-    unwrap_qml,
 )
 
 
 # ── Option Models ────────────────────────────────────────────────────────────
 
 
-class _CLTBaseOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class _CLTBaseOptions(jasp.OptionsModel):
+    clt_parent_distribution: Literal["normal", "uniform", "skewed"] = "normal"
+    parent_show: jasp.QmlBool = True
+    parent_explain: jasp.QmlBool = False
 
-    clt_parent_distribution: Literal["normal", "uniform", "skewed"] = Field(
-        default="normal", alias="cltParentDistribution"
-    )
-    parent_show: bool = Field(default=True, alias="parentShow")
-    parent_explain: bool = Field(default=False, alias="parentExplain")
+    clt_mean: jasp.QmlFloat = 0.0
+    clt_std_dev: jasp.QmlFloat = Field(default=1.0, gt=0.0)
+    clt_range: jasp.QmlFloat = Field(default=1.0, gt=0.0)
+    clt_skew_direction: Literal["left", "right"] = "left"
+    clt_skew_intensity: Literal["low", "medium", "high"] = "low"
 
-    clt_mean: float = Field(default=0.0, alias="cltMean")
-    clt_std_dev: float = Field(default=1.0, gt=0.0, alias="cltStdDev")
-    clt_range: float = Field(default=1.0, gt=0.0, alias="cltRange")
-    clt_skew_direction: Literal["left", "right"] = Field(
-        default="left", alias="cltSkewDirection"
-    )
-    clt_skew_intensity: Literal["low", "medium", "high"] = Field(
-        default="low", alias="cltSkewIntensity"
-    )
+    clt_sample_size: jasp.QmlInt = Field(default=30, ge=1, le=50_000)
+    clt_sample_amount: jasp.QmlInt = Field(default=100, ge=1, le=50_000)
+    samples_show: jasp.QmlBool = True
+    samples_show_rugs: jasp.QmlBool = True
+    samples_explain: jasp.QmlBool = False
+    clt_sample_seed: jasp.QmlInt = 1
 
-    clt_sample_size: int = Field(default=30, ge=1, le=50_000, alias="cltSampleSize")
-    clt_sample_amount: int = Field(default=100, ge=1, le=50_000, alias="cltSampleAmount")
-    samples_show: bool = Field(default=True, alias="samplesShow")
-    samples_show_rugs: bool = Field(default=True, alias="samplesShowRugs")
-    samples_explain: bool = Field(default=False, alias="samplesExplain")
-    clt_sample_seed: int = Field(default=1, alias="cltSampleSeed")
+    clt_sample_show_type: Literal["first", "last", "range", "all"] = "first"
+    clt_first_or_last_samples: jasp.QmlInt = Field(default=7, ge=1)
+    clt_from_sample: jasp.QmlInt = Field(default=1, ge=1)
+    clt_to_sample: jasp.QmlInt = Field(default=7, ge=1)
 
-    clt_sample_show_type: Literal["first", "last", "range", "all"] = Field(
-        default="first", alias="cltSampleShowType"
-    )
-    clt_first_or_last_samples: int = Field(
-        default=7, ge=1, alias="cltFirstOrLastSamples"
-    )
-    clt_from_sample: int = Field(default=1, ge=1, alias="cltFromSample")
-    clt_to_sample: int = Field(default=7, ge=1, alias="cltToSample")
+    sampling_dist_show: jasp.QmlBool = True
+    sampling_dist_show_normal: jasp.QmlBool = True
+    sampling_dist_show_rugs: jasp.QmlBool = True
+    sampling_dist_explain: jasp.QmlBool = False
 
-    sampling_dist_show: bool = Field(default=True, alias="samplingDistShow")
-    sampling_dist_show_normal: bool = Field(default=True, alias="samplingDistShowNormal")
-    sampling_dist_show_rugs: bool = Field(default=True, alias="samplingDistShowRugs")
-    sampling_dist_explain: bool = Field(default=False, alias="samplingDistExplain")
+    clt_color_palette: jasp.QmlStr = "colorblind"
+    clt_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = "sturges"
+    clt_number_of_bins: jasp.QmlInt = Field(default=30, ge=3, le=10_000)
 
-    clt_color_palette: str = Field(default="colorblind", alias="cltColorPalette")
-    clt_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = Field(
-        default="sturges", alias="cltBinWidthType"
-    )
-    clt_number_of_bins: int = Field(default=30, ge=3, le=10_000, alias="cltNumberOfBins")
-
-    @model_validator(mode="before")
+    @field_validator("clt_sample_seed", mode="after")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        return {k: unwrap_qml(v) for k, v in data.items()}
-
-    @field_validator("clt_sample_seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
     @field_validator("clt_number_of_bins", mode="before")
     @classmethod
     def _v_bins(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)):
-            return max(3, min(10_000, int(round(float(val)))))
-        return 30
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 30 if parsed is None else max(3, min(10_000, parsed))
 
 
 class LSTCentralLimitTheoremOptions(_CLTBaseOptions):
@@ -101,58 +76,42 @@ class LSTStandardErrorOptions(_CLTBaseOptions):
     pass
 
 
-class LSTSampleVariabilityOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class LSTSampleVariabilityOptions(jasp.OptionsModel):
+    sv_parent_size_type: Literal["svParentInfinite", "svParentFinite"] = "svParentInfinite"
+    sv_parent_size: jasp.QmlInt = Field(default=100, ge=1, le=100_000)
+    clt_parent_distribution: Literal["normal", "uniform", "skewed", "binomial"] = "normal"
+    parent_show: jasp.QmlBool = True
+    parent_explain: jasp.QmlBool = False
 
-    sv_parent_size_type: Literal["svParentInfinite", "svParentFinite"] = Field(
-        default="svParentInfinite", alias="svParentSizeType"
-    )
-    sv_parent_size: int = Field(default=100, ge=1, le=100_000, alias="svParentSize")
-    clt_parent_distribution: Literal["normal", "uniform", "skewed", "binomial"] = Field(
-        default="normal", alias="cltParentDistribution"
-    )
-    parent_show: bool = Field(default=True, alias="parentShow")
-    parent_explain: bool = Field(default=False, alias="parentExplain")
+    clt_mean: jasp.QmlFloat = 0.0
+    clt_std_dev: jasp.QmlFloat = Field(default=1.0, gt=0.0)
+    clt_range: jasp.QmlFloat = Field(default=1.0, gt=0.0)
+    clt_skew_direction: Literal["left", "right"] = "left"
+    clt_skew_intensity: Literal["low", "medium", "high"] = "low"
+    binom_prob: jasp.QmlFloat = Field(default=0.5, gt=0.0, le=1.0)
 
-    clt_mean: float = Field(default=0.0, alias="cltMean")
-    clt_std_dev: float = Field(default=1.0, gt=0.0, alias="cltStdDev")
-    clt_range: float = Field(default=1.0, gt=0.0, alias="cltRange")
-    clt_skew_direction: Literal["left", "right"] = Field(
-        default="left", alias="cltSkewDirection"
-    )
-    clt_skew_intensity: Literal["low", "medium", "high"] = Field(
-        default="low", alias="cltSkewIntensity"
-    )
-    binom_prob: float = Field(default=0.5, gt=0.0, le=1.0, alias="binomProb")
+    clt_sample_size: jasp.QmlInt = Field(default=10, ge=1, le=50_000)
+    clt_sample_amount: jasp.QmlInt = Field(default=10, ge=1, le=50_000)
+    samples_show: jasp.QmlBool = True
+    samples_show_rugs: jasp.QmlBool = True
+    samples_explain: jasp.QmlBool = False
+    clt_sample_seed: jasp.QmlInt = 1
 
-    clt_sample_size: int = Field(default=10, ge=1, le=50_000, alias="cltSampleSize")
-    clt_sample_amount: int = Field(default=10, ge=1, le=50_000, alias="cltSampleAmount")
-    samples_show: bool = Field(default=True, alias="samplesShow")
-    samples_show_rugs: bool = Field(default=True, alias="samplesShowRugs")
-    samples_explain: bool = Field(default=False, alias="samplesExplain")
-    clt_sample_seed: int = Field(default=1, alias="cltSampleSeed")
+    sv_sample_show_type: Literal["first", "last", "range", "all"] = "first"
+    sv_first_or_last_samples: jasp.QmlInt = Field(default=7, ge=1)
+    sv_from_sample: jasp.QmlInt = Field(default=1, ge=1)
+    sv_to_sample: jasp.QmlInt = Field(default=7, ge=1)
 
-    sv_sample_show_type: Literal["first", "last", "range", "all"] = Field(
-        default="first", alias="svSampleShowType"
-    )
-    sv_first_or_last_samples: int = Field(
-        default=7, ge=1, alias="svFirstOrLastSamples"
-    )
-    sv_from_sample: int = Field(default=1, ge=1, alias="svFromSample")
-    sv_to_sample: int = Field(default=7, ge=1, alias="svToSample")
-
-    clt_color_palette: str = Field(default="colorblind", alias="cltColorPalette")
-    clt_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = Field(
-        default="sturges", alias="cltBinWidthType"
-    )
-    clt_number_of_bins: int = Field(default=30, ge=3, le=10_000, alias="cltNumberOfBins")
+    clt_color_palette: jasp.QmlStr = "colorblind"
+    clt_bin_width_type: Literal["sturges", "scott", "doane", "fd", "manual"] = "sturges"
+    clt_number_of_bins: jasp.QmlInt = Field(default=30, ge=3, le=10_000)
 
     @model_validator(mode="before")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
+    def _promote_radios(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
+        out = dict(data)
         promote_radio_names(
             out, "svParentSizeType", ("svParentInfinite", "svParentFinite"), default="svParentInfinite"
         )
@@ -160,24 +119,20 @@ class LSTSampleVariabilityOptions(BaseModel):
 
     @field_validator("sv_parent_size", mode="before")
     @classmethod
-    def _v_int_field(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(1, int(round(float(val))))
-        return 100
+    def _v_parent_size(cls, v: Any) -> int:
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 100 if parsed is None else max(1, parsed)
 
     @field_validator("clt_number_of_bins", mode="before")
     @classmethod
     def _v_bins(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(3, min(10_000, int(round(float(val)))))
-        return 30
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 30 if parsed is None else max(3, min(10_000, parsed))
 
-    @field_validator("clt_sample_seed", mode="before")
+    @field_validator("clt_sample_seed", mode="after")
     @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
 
 # ── Cached Simulation Steps ──────────────────────────────────────────────────

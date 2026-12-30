@@ -8,7 +8,7 @@ from typing import Any, Literal
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from scipy import stats
 
 import jasp
@@ -16,105 +16,86 @@ import jasp_graphs as jg
 
 from ._common import (
     beta_hpd,
-    coerce_int_seed,
-    coerce_single_str,
     extract_numeric_column,
     histogram_bin_edges,
-    normalize_ci_level,
-    normalize_percent_prob,
     promote_radio_names,
-    unwrap_qml,
 )
 
 
 # ── Option Models ────────────────────────────────────────────────────────────
 
 
-class PValuesOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
+class PValuesOptions(jasp.OptionsModel):
     distribution: Literal["normal", "tDistribution"] = "normal"
-    t_df: float = Field(default=30.0, gt=0.0, alias="tDf")
-    alpha: float = Field(default=0.05, ge=0.0, le=1.0)
+    t_df: jasp.QmlFloat = Field(default=30.0, gt=0.0)
+    alpha: jasp.QmlProportion = Field(default=0.05, ge=0.0, le=1.0)
     alternative: Literal["twoSided", "greater", "less"] = "twoSided"
 
-    plot_theoretical: bool = Field(default=True, alias="plotTheoretical")
-    plot_theoretical_critical_region: bool = Field(
-        default=False, alias="plotTheoreticalCriticalRegion"
-    )
-    plot_theoretical_statistic: bool = Field(
-        default=False, alias="plotTheoreticalStatistic"
-    )
-    test_statistic_specification_type: Literal["testStatistic", "pValue"] = Field(
-        default="testStatistic", alias="testStatisticSpecificationType"
-    )
+    plot_theoretical: jasp.QmlBool = True
+    plot_theoretical_critical_region: jasp.QmlBool = False
+    plot_theoretical_statistic: jasp.QmlBool = False
+    test_statistic_specification_type: Literal["testStatistic", "pValue"] = "testStatistic"
     opt_test_statistic: bool | None = Field(default=None, alias="testStatistic")
     opt_p_value: bool | None = Field(default=None, alias="pValue")
 
-    plot_theoretical_test_statistic: float = Field(
-        default=1.0, alias="plotTheoreticalTestStatistic"
-    )
-    plot_theoretical_p_value: float = Field(
-        default=0.3, gt=0.0, le=1.0, alias="plotTheoreticalPValue"
-    )
+    plot_theoretical_test_statistic: jasp.QmlFloat = 1.0
+    plot_theoretical_p_value: jasp.QmlFloat = Field(default=0.3, gt=0.0, le=1.0)
 
-    null_studies: int = Field(
+    null_studies: jasp.QmlInt = Field(
         default=1, ge=1, le=1_000_000, alias="nullHypothesisStudiesToSimulate"
     )
-    null_simulate: bool = Field(default=False, alias="nullHypothesisSimulate")
-    null_reset: bool = Field(default=False, alias="nullHypothesisReset")
-    null_plot_stats: bool = Field(
+    null_simulate: jasp.QmlBool = Field(default=False, alias="nullHypothesisSimulate")
+    null_reset: jasp.QmlBool = Field(default=False, alias="nullHypothesisReset")
+    null_plot_stats: jasp.QmlBool = Field(
         default=False, alias="nullHypothesisPlotTestStatistics"
     )
-    null_plot_stats_overlay: bool = Field(
+    null_plot_stats_overlay: jasp.QmlBool = Field(
         default=False, alias="nullHypothesisPlotTestStatisticsOverlayTheoretical"
     )
-    null_plot_pvalues: bool = Field(default=False, alias="nullHypothesisPlotPValues")
-    null_plot_pvalues_uniform: bool = Field(
+    null_plot_pvalues: jasp.QmlBool = Field(default=False, alias="nullHypothesisPlotPValues")
+    null_plot_pvalues_uniform: jasp.QmlBool = Field(
         default=False, alias="nullHypothesisPlotPValuesOverlayUniform"
     )
-    null_plot_critical: bool = Field(
+    null_plot_critical: jasp.QmlBool = Field(
         default=False, alias="nullHypothesisPlotCriticalRegion"
     )
-    null_freq_table: bool = Field(default=False, alias="nullHypothesisFrequencyTable")
+    null_freq_table: jasp.QmlBool = Field(default=False, alias="nullHypothesisFrequencyTable")
 
-    normal_mean: float = Field(default=0.0, alias="normalMean")
-    t_ncp: float = Field(default=0.0, alias="tNcp")
-    alt_studies: int = Field(
+    normal_mean: jasp.QmlFloat = 0.0
+    t_ncp: jasp.QmlFloat = 0.0
+    alt_studies: jasp.QmlInt = Field(
         default=1, ge=1, le=1_000_000, alias="alternativeHypothesisStudiesToSimulate"
     )
-    alt_simulate: bool = Field(default=False, alias="alternativeHypothesisSimulate")
-    alt_reset: bool = Field(default=False, alias="alternativeHypothesisReset")
-    alt_plot_stats: bool = Field(
+    alt_simulate: jasp.QmlBool = Field(default=False, alias="alternativeHypothesisSimulate")
+    alt_reset: jasp.QmlBool = Field(default=False, alias="alternativeHypothesisReset")
+    alt_plot_stats: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisPlotTestStatistics"
     )
-    alt_plot_stats_overlay_null: bool = Field(
+    alt_plot_stats_overlay_null: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisPlotTestStatisticsOverlayNull"
     )
-    alt_plot_stats_overlay_alt: bool = Field(
+    alt_plot_stats_overlay_alt: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisPlotTestStatisticsOverlayAlternative"
     )
-    alt_plot_pvalues: bool = Field(
+    alt_plot_pvalues: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisPlotPValues"
     )
-    alt_plot_critical: bool = Field(
+    alt_plot_critical: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisPlotCriticalRegion"
     )
-    alt_freq_table: bool = Field(
+    alt_freq_table: jasp.QmlBool = Field(
         default=False, alias="alternativeHypothesisFrequencyTable"
     )
 
-    intro_text: bool = Field(default=False, alias="introText")
-    seed: int = 1
+    intro_text: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
 
     @model_validator(mode="before")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
+    def _promote_radios(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
-        if "alpha" in out:
-            out["alpha"] = normalize_percent_prob(out["alpha"])
+        out = dict(data)
         promote_radio_names(
             out,
             "testStatisticSpecificationType",
@@ -123,70 +104,44 @@ class PValuesOptions(BaseModel):
         )
         return out
 
-    @field_validator("seed", mode="before")
+    @field_validator("seed", mode="after")
     @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
 
-class LSTConfidenceIntervalsOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class LSTConfidenceIntervalsOptions(jasp.OptionsModel):
+    mu: jasp.QmlFloat = 0.0
+    sigma: jasp.QmlFloat = Field(default=1.0, ge=0.0)
+    n: jasp.QmlInt = Field(default=10, ge=2, le=100_000)
+    confidence_interval_interval: jasp.QmlCI = Field(default=0.95, gt=0.0, lt=1.0)
+    n_reps: jasp.QmlInt = Field(default=100, ge=1, le=20_000)
+    data_plot_show_n: jasp.QmlInt = Field(default=3, ge=1)
 
-    mu: float = 0.0
-    sigma: float = Field(default=1.0, ge=0.0)
-    n: int = Field(default=10, ge=2, le=100_000)
-    confidence_interval_interval: float = Field(
-        default=0.95, gt=0.0, lt=1.0, alias="confidenceIntervalInterval"
-    )
-    n_reps: int = Field(default=100, ge=1, le=20_000, alias="nReps")
-    data_plot_show_n: int = Field(default=3, ge=1, alias="dataPlotShowN")
+    tree_plot: jasp.QmlBool = True
+    table_tree_plot: jasp.QmlBool = False
+    fix_axis_tree_plot: jasp.QmlBool = False
+    fix_axis_lower: jasp.QmlFloat = -2.0
+    fix_axis_upper: jasp.QmlFloat = 2.0
 
-    tree_plot: bool = Field(default=True, alias="treePlot")
-    table_tree_plot: bool = Field(default=False, alias="tableTreePlot")
-    fix_axis_tree_plot: bool = Field(default=False, alias="fixAxisTreePlot")
-    fix_axis_lower: float = Field(default=-2.0, alias="fixAxisLower")
-    fix_axis_upper: float = Field(default=2.0, alias="fixAxisUpper")
+    data_plot: jasp.QmlBool = False
+    ci_sample_show_type: Literal["first", "last", "range", "all"] = "first"
+    ci_first_or_last_samples: jasp.QmlInt = Field(default=7, ge=1)
+    ci_from_sample: jasp.QmlInt = Field(default=1, ge=1)
+    ci_to_sample: jasp.QmlInt = Field(default=7, ge=1)
 
-    data_plot: bool = Field(default=False, alias="dataPlot")
-    ci_sample_show_type: Literal["first", "last", "range", "all"] = Field(
-        default="first", alias="ciSampleShowType"
-    )
-    ci_first_or_last_samples: int = Field(
-        default=7, ge=1, alias="ciFirstOrLastSamples"
-    )
-    ci_from_sample: int = Field(default=1, ge=1, alias="ciFromSample")
-    ci_to_sample: int = Field(default=7, ge=1, alias="ciToSample")
+    convergence_plot: jasp.QmlBool = False
+    convergence_zoom_in: jasp.QmlBool = False
+    convergence_zoom_margin: jasp.QmlFloat = Field(default=0.2, gt=0.0, le=0.5)
 
-    convergence_plot: bool = Field(default=False, alias="convergencePlot")
-    convergence_zoom_in: bool = Field(default=False, alias="convergenceZoomIn")
-    convergence_zoom_margin: float = Field(
-        default=0.2, gt=0.0, le=0.5, alias="convergenceZoomMargin"
-    )
+    set_seed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    variable: jasp.QmlVar = ""
 
-    set_seed: bool = Field(default=False, alias="setSeed")
-    seed: int = 1
-    variable: str = ""
-
-    @model_validator(mode="before")
+    @field_validator("seed", mode="after")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
-        for k in ("confidenceIntervalInterval", "confidence_interval_interval"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        return out
-
-    @field_validator("variable", mode="before")
-    @classmethod
-    def _v_var(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
 
 
 # ── P Values Helpers & Cached Steps ──────────────────────────────────────────

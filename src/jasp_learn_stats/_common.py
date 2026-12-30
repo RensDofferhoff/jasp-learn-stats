@@ -24,72 +24,6 @@ from jasp_stats import (
 # ── QML Envelope & Option Coercion ───────────────────────────────────────────
 
 
-def unwrap_qml(val: Any) -> Any:
-    """Unwrap JASP QML `{value, types}` or `{value, optionKey}` payloads."""
-    if isinstance(val, dict) and "value" in val and ("types" in val or "optionKey" in val):
-        return val["value"]
-    return val
-
-
-def coerce_str_list(val: Any) -> list[str]:
-    v = unwrap_qml(val)
-    if v is None:
-        return []
-    if isinstance(v, str):
-        return [v] if v else []
-    if isinstance(v, list):
-        out: list[str] = []
-        for item in v:
-            u = unwrap_qml(item)
-            if isinstance(u, str) and u:
-                out.append(u)
-        return out
-    return []
-
-
-def coerce_single_str(val: Any) -> str:
-    v = unwrap_qml(val)
-    if v is None:
-        return ""
-    if isinstance(v, list):
-        return str(unwrap_qml(v[0])) if v else ""
-    return str(v)
-
-
-def normalize_ci_level(val: Any) -> Any:
-    """Normalize CI level in `(0, 1)` (accepting 1..100 percentages from QML)."""
-    v = unwrap_qml(val)
-    if isinstance(v, (int, float)) and 1.0 < float(v) < 100.0:
-        return float(v) / 100.0
-    return v
-
-
-def normalize_percent_prob(val: Any) -> Any:
-    """Normalize PercentField values (`[0, 1]` Qt decimals kept intact; `(1, 100]` scaled by `/ 100`).
-
-    Contract: Qt QML `PercentField` transmits `[0.0, 1.0]` floats (`0.01` = 1%, `1.0` = 100%).
-    Values strictly above `1.0` up to `100.0` (e.g. raw integer `5` or `50`) are divided by `100.0`.
-    """
-    v = unwrap_qml(val)
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and 1.0 < float(v) <= 100.0:
-        return float(v) / 100.0
-    return v
-
-
-def coerce_int_seed(val: Any, default: int = 1) -> int:
-    """Coerce float/int/str seed inputs safely to a non-negative integer seed."""
-    v = unwrap_qml(val)
-    if v is None or isinstance(v, bool):
-        return default
-    try:
-        f = float(v)
-        if not math.isfinite(f):
-            return default
-        return abs(int(round(f)))
-    except (TypeError, ValueError):
-        return default
-
-
 def promote_radio_names(
     data: dict[str, Any],
     group_key: str,
@@ -555,17 +489,12 @@ def prebinned_histogram_chart(
 __all__ = [
     "ad_norm_test",
     "beta_hpd",
-    "coerce_int_seed",
-    "coerce_single_str",
-    "coerce_str_list",
     "cvm_norm_test",
     "display_label",
     "extract_numeric_column",
     "histogram_bin_edges",
     "lilliefors_test",
     "noncentral_t_ci_for_d",
-    "normalize_ci_level",
-    "normalize_percent_prob",
     "phi_ci",
     "prebinned_histogram_chart",
     "pretty_axis_limits",
@@ -574,5 +503,4 @@ __all__ = [
     "shapiro_francia_test",
     "shapiro_wilk_test",
     "stacked_dotplot_coords",
-    "unwrap_qml",
 ]

@@ -8,218 +8,116 @@ from typing import Any, Literal
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from scipy import stats
 
 import jasp
 
 from ._common import (
     ad_norm_test,
-    coerce_int_seed,
-    coerce_single_str,
     cvm_norm_test,
     extract_numeric_column,
     lilliefors_test,
-    normalize_ci_level,
     r_quantile,
     shapiro_francia_test,
     shapiro_wilk_test,
-    unwrap_qml,
 )
 
 
 # ── Option Models ────────────────────────────────────────────────────────────
 
 
-class LSTNormDistOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class _LSTDistBaseOptions(jasp.OptionsModel):
+    explanatory_text: jasp.QmlBool = False
+    pars_support_moments: jasp.QmlBool = False
+    formulas: jasp.QmlBool = False
 
+    highlight_density: jasp.QmlBool = False
+    highlight_probability: jasp.QmlBool = False
+
+    # LDGenerateDisplayData
+    new_variable_name: jasp.QmlStr = ""
+    sample_size: jasp.QmlInt = Field(default=100, ge=0)
+    simulate_now: jasp.QmlBool = False
+    simulate_now_button: Any = None
+    variable: jasp.QmlVar = ""
+    summary: jasp.QmlBool = True
+    moments: jasp.QmlBool = False
+    moments_up_to: jasp.QmlInt = Field(default=2, ge=1)
+    histogram: jasp.QmlBool = False
+    histogram_bins: jasp.QmlInt = Field(default=30, ge=1, le=10_000)
+    ecdf: jasp.QmlBool = False
+
+    # LDEstimateParameters
+    method_mle: jasp.QmlBool = Field(default=False, alias="methodMLE")
+    output_estimates: jasp.QmlBool = True
+    bias_corrected: jasp.QmlBool = False
+    output_se: jasp.QmlBool = Field(default=False, alias="outputSE")
+    ci_interval: jasp.QmlBool = False
+    ci_interval_interval: jasp.QmlCI = Field(default=0.95, gt=0.0, lt=1.0)
+
+    # LDAssessFit
+    est_pdf: jasp.QmlBool = Field(default=False, alias="estPDF")
+    qqplot: jasp.QmlBool = False
+    qq_plot_ci: jasp.QmlBool = False
+    qq_plot_ci_level: jasp.QmlCI = Field(default=0.95, gt=0.0, lt=1.0)
+    est_cdf: jasp.QmlBool = Field(default=False, alias="estCDF")
+    ppplot: jasp.QmlBool = False
+    pp_plot_ci: jasp.QmlBool = False
+    pp_plot_ci_level: jasp.QmlCI = Field(default=0.95, gt=0.0, lt=1.0)
+    chi_square: jasp.QmlBool = False
+    kolmogorov_smirnov: jasp.QmlBool = False
+    cramer_von_misses: jasp.QmlBool = False
+    anderson_darling: jasp.QmlBool = False
+    lillienfors: jasp.QmlBool = False
+    shapiro_wilk: jasp.QmlBool = False
+    shapiro_francia: jasp.QmlBool = False
+
+    seed: jasp.QmlInt = 1
+
+    @field_validator("seed", mode="after")
+    @classmethod
+    def _v_seed(cls, v: int) -> int:
+        return abs(v)
+
+    @field_validator("histogram_bins", mode="before")
+    @classmethod
+    def _v_bins(cls, v: Any) -> int:
+        parsed = jasp.qml.coerce_optional_int(v)
+        return 30 if parsed is None else max(1, min(10_000, parsed))
+
+
+class LSTNormDistOptions(_LSTDistBaseOptions):
     parametrization: Literal["sigma2", "sigma", "tau", "kappa"] = "sigma2"
-    mu: float = 0.0
-    var_value: float = Field(default=1.0, alias="varValue")
+    mu: jasp.QmlFloat = 0.0
+    var_value: jasp.QmlFloat = 1.0
 
-    explanatory_text: bool = Field(default=False, alias="explanatoryText")
-    pars_support_moments: bool = Field(default=False, alias="parsSupportMoments")
-    formulas: bool = False
-    plot_pdf: bool = Field(default=True, alias="plotPDF")
-    plot_cdf: bool = Field(default=False, alias="plotCDF")
-    plot_qf: bool = Field(default=False, alias="plotQF")
+    plot_pdf: jasp.QmlBool = Field(default=True, alias="plotPDF")
+    plot_cdf: jasp.QmlBool = Field(default=False, alias="plotCDF")
+    plot_qf: jasp.QmlBool = Field(default=False, alias="plotQF")
 
     # LDOptions
-    min_x: float = -3.0
-    max_x: float = 3.0
-    highlight_density: bool = Field(default=False, alias="highlightDensity")
-    highlight_probability: bool = Field(default=False, alias="highlightProbability")
-    highlight_type: Literal["minmax", "lower", "upper"] = Field(
-        default="minmax", alias="highlightType"
-    )
-    min: float = 0.0
-    max: float = 1.0
-    lower_max: float = 0.0
-    upper_min: float = 0.0
-
-    # LDGenerateDisplayData
-    new_variable_name: str = Field(default="", alias="newVariableName")
-    sample_size: int = Field(default=100, ge=0, alias="sampleSize")
-    simulate_now: bool = Field(default=False, alias="simulateNow")
-    simulate_now_button: Any = Field(default=None, alias="simulateNowButton")
-    variable: str = ""
-    summary: bool = True
-    moments: bool = False
-    moments_up_to: int = Field(default=2, ge=1, alias="momentsUpTo")
-    histogram: bool = False
-    histogram_bins: int = Field(default=30, ge=1, le=10_000, alias="histogramBins")
-    ecdf: bool = False
-
-    # LDEstimateParameters
-    method_mle: bool = Field(default=False, alias="methodMLE")
-    output_estimates: bool = Field(default=True, alias="outputEstimates")
-    bias_corrected: bool = Field(default=False, alias="biasCorrected")
-    output_se: bool = Field(default=False, alias="outputSE")
-    ci_interval: bool = Field(default=False, alias="ciInterval")
-    ci_interval_interval: float = Field(
-        default=0.95, gt=0.0, lt=1.0, alias="ciIntervalInterval"
-    )
-
-    # LDAssessFit
-    est_pdf: bool = Field(default=False, alias="estPDF")
-    qqplot: bool = False
-    qq_plot_ci: bool = Field(default=False, alias="qqPlotCi")
-    qq_plot_ci_level: float = Field(default=0.95, gt=0.0, lt=1.0, alias="qqPlotCiLevel")
-    est_cdf: bool = Field(default=False, alias="estCDF")
-    ppplot: bool = False
-    pp_plot_ci: bool = Field(default=False, alias="ppPlotCi")
-    pp_plot_ci_level: float = Field(default=0.95, gt=0.0, lt=1.0, alias="ppPlotCiLevel")
-    chi_square: bool = Field(default=False, alias="chiSquare")
-    kolmogorov_smirnov: bool = Field(default=False, alias="kolmogorovSmirnov")
-    cramer_von_misses: bool = Field(default=False, alias="cramerVonMisses")
-    anderson_darling: bool = Field(default=False, alias="andersonDarling")
-    lillienfors: bool = False
-    shapiro_wilk: bool = Field(default=False, alias="shapiroWilk")
-    shapiro_francia: bool = Field(default=False, alias="shapiroFrancia")
-
-    seed: int = 1
-
-    @model_validator(mode="before")
-    @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
-        for k in ("ciIntervalInterval", "ci_interval_interval", "qqPlotCiLevel", "qq_plot_ci_level", "ppPlotCiLevel", "pp_plot_ci_level"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        return out
-
-    @field_validator("variable", "new_variable_name", mode="before")
-    @classmethod
-    def _v_str(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
-
-    @field_validator("histogram_bins", mode="before")
-    @classmethod
-    def _v_bins(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(1, min(10_000, int(round(float(val)))))
-        return 30
+    min_x: jasp.QmlFloat = -3.0
+    max_x: jasp.QmlFloat = 3.0
+    highlight_type: Literal["minmax", "lower", "upper"] = "minmax"
+    min: jasp.QmlFloat = 0.0
+    max: jasp.QmlFloat = 1.0
+    lower_max: jasp.QmlFloat = 0.0
+    upper_min: jasp.QmlFloat = 0.0
 
 
-class LSTBinomDistOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class LSTBinomDistOptions(_LSTDistBaseOptions):
+    prob: jasp.QmlFloat = Field(default=0.5, ge=0.0, le=1.0)
+    size: jasp.QmlInt = Field(default=10, ge=0)
 
-    prob: float = Field(default=0.5, ge=0.0, le=1.0)
-    size: int = Field(default=10, ge=0)
+    plot_pmf: jasp.QmlBool = Field(default=True, alias="plotPMF")
+    plot_cmf: jasp.QmlBool = Field(default=False, alias="plotCMF")
+    est_pmf: jasp.QmlBool = Field(default=False, alias="estPMF")
 
-    explanatory_text: bool = Field(default=False, alias="explanatoryText")
-    pars_support_moments: bool = Field(default=False, alias="parsSupportMoments")
-    formulas: bool = False
-    plot_pmf: bool = Field(default=True, alias="plotPMF")
-    plot_cmf: bool = Field(default=False, alias="plotCMF")
-
-    min_x: float = 0.0
-    max_x: float = 10.0
-    highlight_density: bool = Field(default=False, alias="highlightDensity")
-    highlight_probability: bool = Field(default=False, alias="highlightProbability")
-    min: int = 0
-    max: int = 10
-
-    # LDGenerateDisplayData
-    new_variable_name: str = Field(default="", alias="newVariableName")
-    sample_size: int = Field(default=100, ge=0, alias="sampleSize")
-    simulate_now: bool = Field(default=False, alias="simulateNow")
-    simulate_now_button: Any = Field(default=None, alias="simulateNowButton")
-    variable: str = ""
-    summary: bool = True
-    moments: bool = False
-    moments_up_to: int = Field(default=2, ge=1, alias="momentsUpTo")
-    histogram: bool = False
-    histogram_bins: int = Field(default=30, ge=1, le=10_000, alias="histogramBins")
-    ecdf: bool = False
-
-    # LDEstimateParameters
-    method_mle: bool = Field(default=False, alias="methodMLE")
-    output_estimates: bool = Field(default=True, alias="outputEstimates")
-    bias_corrected: bool = Field(default=False, alias="biasCorrected")
-    output_se: bool = Field(default=False, alias="outputSE")
-    ci_interval: bool = Field(default=False, alias="ciInterval")
-    ci_interval_interval: float = Field(
-        default=0.95, gt=0.0, lt=1.0, alias="ciIntervalInterval"
-    )
-
-    # LDAssessFit
-    est_pmf: bool = Field(default=False, alias="estPMF")
-    est_pdf: bool = Field(default=False, alias="estPDF")
-    qqplot: bool = False
-    qq_plot_ci: bool = Field(default=False, alias="qqPlotCi")
-    qq_plot_ci_level: float = Field(default=0.95, gt=0.0, lt=1.0, alias="qqPlotCiLevel")
-    est_cdf: bool = Field(default=False, alias="estCDF")
-    ppplot: bool = False
-    pp_plot_ci: bool = Field(default=False, alias="ppPlotCi")
-    pp_plot_ci_level: float = Field(default=0.95, gt=0.0, lt=1.0, alias="ppPlotCiLevel")
-    chi_square: bool = Field(default=False, alias="chiSquare")
-    kolmogorov_smirnov: bool = Field(default=False, alias="kolmogorovSmirnov")
-    cramer_von_misses: bool = Field(default=False, alias="cramerVonMisses")
-    anderson_darling: bool = Field(default=False, alias="andersonDarling")
-    lillienfors: bool = False
-    shapiro_wilk: bool = Field(default=False, alias="shapiroWilk")
-    shapiro_francia: bool = Field(default=False, alias="shapiroFrancia")
-
-    seed: int = 1
-
-    @model_validator(mode="before")
-    @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
-        for k in ("ciIntervalInterval", "ci_interval_interval", "qqPlotCiLevel", "qq_plot_ci_level", "ppPlotCiLevel", "pp_plot_ci_level"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        return out
-
-    @field_validator("variable", "new_variable_name", mode="before")
-    @classmethod
-    def _v_str(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("seed", mode="before")
-    @classmethod
-    def _v_seed(cls, v: Any) -> int:
-        return coerce_int_seed(v, default=1)
-
-    @field_validator("histogram_bins", mode="before")
-    @classmethod
-    def _v_bins(cls, v: Any) -> int:
-        val = unwrap_qml(v)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return max(1, min(10_000, int(round(float(val)))))
-        return 30
+    min_x: jasp.QmlFloat = 0.0
+    max_x: jasp.QmlFloat = 10.0
+    min: jasp.QmlInt = 0
+    max: jasp.QmlInt = 10
 
 
 # ── Cached Compute Steps ─────────────────────────────────────────────────────

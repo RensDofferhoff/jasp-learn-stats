@@ -7,67 +7,55 @@ from typing import Any, Literal
 
 import altair as alt
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 import jasp
 
-from ._common import promote_radio_names, unwrap_qml
+from ._common import promote_radio_names
 
 
-class LSTDecisionTreeOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    n_outcome_variables: Literal["nOutcomeOne", "nOutcomeMany"] = Field(
-        default="nOutcomeOne", alias="nOutcomeVariables"
-    )
+class LSTDecisionTreeOptions(jasp.OptionsModel):
+    n_outcome_variables: Literal["nOutcomeOne", "nOutcomeMany"] = "nOutcomeOne"
     opt_n_outcome_one: bool | None = Field(default=None, alias="nOutcomeOne")
     opt_n_outcome_many: bool | None = Field(default=None, alias="nOutcomeMany")
 
-    type_outcome_variables: Literal["typeOutcomeCont", "typeOutcomeCat"] = Field(
-        default="typeOutcomeCont", alias="typeOutcomeVariables"
-    )
+    type_outcome_variables: Literal["typeOutcomeCont", "typeOutcomeCat"] = "typeOutcomeCont"
     opt_type_outcome_cont: bool | None = Field(default=None, alias="typeOutcomeCont")
     opt_type_outcome_cat: bool | None = Field(default=None, alias="typeOutcomeCat")
 
-    n_predictor: Literal["onePredictor", "twoPlusPredictors"] = Field(
-        default="onePredictor", alias="nPredictor"
-    )
+    n_predictor: Literal["onePredictor", "twoPlusPredictors"] = "onePredictor"
     opt_one_predictor: bool | None = Field(default=None, alias="onePredictor")
     opt_two_plus_predictors: bool | None = Field(default=None, alias="twoPlusPredictors")
 
     type_predictor: Literal[
         "typePredictorCont", "typePredictorCat", "typePredictorBoth"
-    ] = Field(default="typePredictorCat", alias="typePredictor")
+    ] = "typePredictorCat"
     opt_type_predictor_cont: bool | None = Field(default=None, alias="typePredictorCont")
     opt_type_predictor_cat: bool | None = Field(default=None, alias="typePredictorCat")
     opt_type_predictor_both: bool | None = Field(default=None, alias="typePredictorBoth")
 
-    n_cat_predictor: Literal["nCatPredictorTwo", "nCatPredictorTwoPlus"] = Field(
-        default="nCatPredictorTwo", alias="nCatPredictor"
-    )
+    n_cat_predictor: Literal["nCatPredictorTwo", "nCatPredictorTwoPlus"] = "nCatPredictorTwo"
     opt_n_cat_two: bool | None = Field(default=None, alias="nCatPredictorTwo")
     opt_n_cat_two_plus: bool | None = Field(default=None, alias="nCatPredictorTwoPlus")
 
     rep_cat_predictor: Literal[
         "repCatPredictor", "noRepCatPredictor", "mixedRepCatPredictor"
-    ] = Field(default="noRepCatPredictor", alias="repCatPredictor")
+    ] = "noRepCatPredictor"
     opt_no_rep_cat: bool | None = Field(default=None, alias="noRepCatPredictor")
     opt_mixed_rep_cat: bool | None = Field(default=None, alias="mixedRepCatPredictor")
 
-    parametric_test: Literal["parametric", "nonparametric"] = Field(
-        default="parametric", alias="parametricTest"
-    )
+    parametric_test: Literal["parametric", "nonparametric"] = "parametric"
     opt_parametric: bool | None = Field(default=None, alias="parametric")
     opt_nonparametric: bool | None = Field(default=None, alias="nonparametric")
 
-    display_full_tree: bool = Field(default=True, alias="displayFullTree")
+    display_full_tree: jasp.QmlBool = True
 
     @model_validator(mode="before")
     @classmethod
-    def _unwrap_inputs(cls, data: Any) -> Any:
+    def _promote_radios(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
+        out = dict(data)
         promote_radio_names(out, "nOutcomeVariables", ("nOutcomeOne", "nOutcomeMany"), default="nOutcomeOne")
         promote_radio_names(out, "typeOutcomeVariables", ("typeOutcomeCont", "typeOutcomeCat"), default="typeOutcomeCont")
         promote_radio_names(out, "nPredictor", ("onePredictor", "twoPlusPredictors"), default="onePredictor")

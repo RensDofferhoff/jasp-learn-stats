@@ -12,6 +12,7 @@ from pydantic import Field, field_validator, model_validator
 from scipy import stats
 
 import jasp
+from jasp_stats import safe_mean, safe_mean_and_std, safe_std
 
 from ._common import (
     histogram_bin_edges,
@@ -180,20 +181,20 @@ def _step_generate_and_sample(
     if distribution == "normal":
         assert mean is not None and sd is not None
         raw = rng.normal(mean, sd, size=pop_n)
-        s = float(np.std(raw, ddof=1)) if pop_n > 1 else 1.0
-        pop = mean + sd * (raw - float(np.mean(raw))) / (s if s > 0 else 1.0)
+        m_r, s = safe_mean_and_std(raw, ddof=1) if pop_n > 1 else (safe_mean(raw), 1.0)
+        pop = mean + sd * (raw - m_r) / (s if math.isfinite(s) and s > 0 else 1.0)
     elif distribution == "uniform":
         assert mean is not None and range_val is not None
         lo = mean - range_val / 2.0
         hi = mean + range_val / 2.0
         raw = rng.uniform(lo, hi, size=pop_n)
-        pop = mean + (raw - float(np.mean(raw)))
+        pop = mean + (raw - safe_mean(raw))
     elif distribution == "skewed":
         assert mean is not None and sd is not None and skew_dir is not None and skew_intensity is not None
         alpha = _skew_alpha(skew_dir, skew_intensity, for_plot=False)
         raw = stats.skewnorm.rvs(a=alpha, loc=mean, scale=sd, size=pop_n, random_state=rng)
-        s = float(np.std(raw, ddof=1)) if pop_n > 1 else 1.0
-        pop = mean + sd * (raw - float(np.mean(raw))) / (s if s > 0 else 1.0)
+        m_r, s = safe_mean_and_std(raw, ddof=1) if pop_n > 1 else (safe_mean(raw), 1.0)
+        pop = mean + sd * (raw - m_r) / (s if math.isfinite(s) and s > 0 else 1.0)
     elif distribution == "binomial":
         assert binom_prob is not None
         n_ones = int(round(pop_n * binom_prob))
@@ -434,8 +435,8 @@ def _build_samples_grid_chart(
                 "count": counts.astype(int).tolist(),
             }
         )
-        m_val = float(np.mean(s_arr))
-        sd_val = float(np.std(s_arr, ddof=1)) if len(s_arr) > 1 else 0.0
+        m_val = safe_mean(s_arr)
+        sd_val = safe_std(s_arr, ddof=1) if len(s_arr) > 1 else 0.0
         se_val = sd_val / math.sqrt(len(s_arr))
         parts = [f"Mean={m_val:.2f}"]
         if show_sd:
@@ -496,8 +497,8 @@ def _build_sampling_dist_chart(
     widths = np.diff(edges)
     bin_w = float(np.mean(widths)) if len(widths) > 0 else 1.0
     n_k = len(sample_means)
-    mean_of_means = float(np.mean(sample_means))
-    sd_of_means = float(np.std(sample_means, ddof=1)) if n_k > 1 else 0.0
+    mean_of_means = safe_mean(sample_means)
+    sd_of_means = safe_std(sample_means, ddof=1) if n_k > 1 else 0.0
 
     x_dom = parent_x_domain if parent_x_domain is not None else [
         float(min(edges[0], mean_of_means - 3.0 * sd_of_means)),
@@ -596,8 +597,8 @@ def _emit_clt_summary_table(
     sample_means: np.ndarray,
 ) -> None:
     theo_se = pop_sd / math.sqrt(sample_size)
-    emp_mean = float(np.mean(sample_means))
-    emp_se = float(np.std(sample_means, ddof=1)) if len(sample_means) > 1 else math.nan
+    emp_mean = safe_mean(sample_means)
+    emp_se = safe_std(sample_means, ddof=1) if len(sample_means) > 1 else math.nan
     report.table(
         "sampling_summary",
         title="Sampling Distribution Summary",

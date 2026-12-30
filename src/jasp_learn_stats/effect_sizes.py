@@ -13,6 +13,7 @@ from scipy import stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats import correlation_ci, safe_corrcoef_pair, safe_mean, safe_var
 
 from ._common import (
     histogram_bin_edges,
@@ -96,8 +97,8 @@ def _simulate_delta_impl(
     x_ctrl = rng.normal(mu_c, sigma, size=n)
     x_exp = rng.normal(mu_c + delta * sigma, sigma, size=n)
 
-    m_c, m_e = float(np.mean(x_ctrl)), float(np.mean(x_exp))
-    v_c, v_e = float(np.var(x_ctrl, ddof=1)), float(np.var(x_exp, ddof=1))
+    m_c, m_e = safe_mean(x_ctrl), safe_mean(x_exp)
+    v_c, v_e = safe_var(x_ctrl, ddof=1), safe_var(x_exp, ddof=1)
     sp = math.sqrt(max(0.5 * (v_c + v_e), 1e-18))
     scale_factor = math.sqrt(2.0 / float(n))
     d_sim = (m_e - m_c) / sp
@@ -142,19 +143,13 @@ def _simulate_rho_impl(
     )
     pts = rng.multivariate_normal([mu1, mu2], cov, size=n)
     x, y = pts[:, 0], pts[:, 1]
-    if float(np.std(x, ddof=1)) <= 0.0 or float(np.std(y, ddof=1)) <= 0.0:
-        r_sim = math.nan
+    r_sim = safe_corrcoef_pair(x, y)
+    if not math.isfinite(r_sim):
         r_lo, r_hi = math.nan, math.nan
+    elif abs(r_sim) >= 1.0 - 1e-15 or n <= 3:
+        r_lo, r_hi = r_sim, r_sim
     else:
-        r_sim = float(stats.pearsonr(x, y).statistic)
-        if abs(r_sim) >= 1.0 - 1e-15 or n <= 3:
-            r_lo, r_hi = r_sim, r_sim
-        else:
-            z_r = math.atanh(r_sim)
-            se_z = 1.0 / math.sqrt(float(n - 3))
-            z_crit = float(stats.norm.ppf(0.975))
-            r_lo = math.tanh(z_r - z_crit * se_z)
-            r_hi = math.tanh(z_r + z_crit * se_z)
+        r_lo, r_hi = correlation_ci(r_sim, n, method="pearson", ci_level=0.95)
     return {"x": x, "y": y, "r_sim": r_sim, "r_lo": r_lo, "r_hi": r_hi}
 
 

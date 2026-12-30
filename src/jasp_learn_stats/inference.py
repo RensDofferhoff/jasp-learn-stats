@@ -13,6 +13,7 @@ from scipy import stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats import safe_mean_and_std, t_ci
 
 from ._common import (
     beta_hpd,
@@ -893,14 +894,13 @@ def lst_confidence_intervals(
         vals, rids, var_label = extract_numeric_column(data, opts.variable)
         if len(vals) >= 2:
             n_obs = len(vals)
-            m_obs = float(np.mean(vals))
-            sd_obs = float(np.std(vals, ddof=1))
+            m_obs, sd_obs = safe_mean_and_std(vals, ddof=1)
             se_obs = sd_obs / math.sqrt(n_obs)
-            t_crit = float(
-                stats.t.ppf(1.0 - (1.0 - opts.confidence_interval_interval) / 2.0, df=n_obs - 1)
+            ci_lo_opt, ci_hi_opt = t_ci(
+                m_obs, se_obs, df=float(n_obs - 1), ci_level=opts.confidence_interval_interval
             )
-            ci_lo = m_obs - t_crit * se_obs
-            ci_hi = m_obs + t_crit * se_obs
+            ci_lo = math.nan if ci_lo_opt is None else ci_lo_opt
+            ci_hi = math.nan if ci_hi_opt is None else ci_hi_opt
             pct = f"{opts.confidence_interval_interval * 100:g}% CI"
             report.table(
                 "empirical_ci_table",

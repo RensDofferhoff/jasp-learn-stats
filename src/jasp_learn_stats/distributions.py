@@ -12,11 +12,13 @@ from pydantic import Field, field_validator
 from scipy import stats
 
 import jasp
+from jasp_stats import safe_mean, safe_std, safe_var
 
 from ._common import (
     ad_norm_test,
     cvm_norm_test,
     extract_numeric_column,
+    histogram_bin_edges,
     lilliefors_test,
     r_quantile,
     shapiro_francia_test,
@@ -143,9 +145,9 @@ def _step_sample_summary_and_moments(
     moments_up_to: int,
 ) -> dict[str, Any]:
     n = int(len(values))
-    mean = float(np.mean(values))
-    var = float(np.var(values, ddof=1)) if n > 1 else math.nan
-    sd = float(np.std(values, ddof=1)) if n > 1 else math.nan
+    mean = safe_mean(values)
+    var = safe_var(values, ddof=1) if n > 1 else math.nan
+    sd = safe_std(values, ddof=1) if n > 1 else math.nan
     vmin = float(np.min(values))
     vmax = float(np.max(values))
     q25, med, q75 = r_quantile(values, [0.25, 0.5, 0.75], qtype=7).tolist()
@@ -184,7 +186,7 @@ def _step_normal_mle(
     p_lo = (1.0 - ci_level) / 2.0
     p_hi = 1.0 - p_lo
 
-    var_sample = float(np.var(values, ddof=1))
+    var_sample = safe_var(values, ddof=1)
     chi_lo, chi_hi = stats.chi2.ppf([p_lo, p_hi], df=df).tolist()
     if bias_corrected:
         sigma2 = var_sample
@@ -195,7 +197,7 @@ def _step_normal_mle(
         sigma2_ci = (sigma2 * n / chi_hi, sigma2 * n / chi_lo)
         se_scale = float(n)
 
-    mu_hat = float(np.mean(values))
+    mu_hat = safe_mean(values)
     mu_se = math.sqrt(sigma2) / math.sqrt(n)
     t_crit = float(stats.t.ppf(p_hi, df=df))
     mu_ci = (mu_hat - t_crit * mu_se, mu_hat + t_crit * mu_se)
@@ -1141,7 +1143,9 @@ def lst_norm_dist(data: jasp.Dataset, opts: LSTNormDistOptions) -> jasp.Report:
         )
 
         if opts.histogram:
-            edges = np.linspace(float(np.min(values)), float(np.max(values)), max(1, opts.histogram_bins) + 1)
+            edges, _ = histogram_bin_edges(
+                values, bin_width_type="manual", manual_bins=max(1, opts.histogram_bins), use_pretty=False
+            )
             counts, _ = np.histogram(values, bins=edges)
             rel_freq = counts.astype(np.float64) / float(n)
             hist_df = pl.DataFrame(
@@ -1270,7 +1274,9 @@ def lst_norm_dist(data: jasp.Dataset, opts: LSTNormDistOptions) -> jasp.Report:
                 )
 
             if opts.est_pdf:
-                edges = np.linspace(float(np.min(values)), float(np.max(values)), 31)
+                edges, _ = histogram_bin_edges(
+                    values, bin_width_type="manual", manual_bins=30, use_pretty=False
+                )
                 counts, _ = np.histogram(values, bins=edges, density=True)
                 hist_df = pl.DataFrame(
                     {"bin_start": edges[:-1].tolist(), "bin_end": edges[1:].tolist(), "density": counts.tolist()}

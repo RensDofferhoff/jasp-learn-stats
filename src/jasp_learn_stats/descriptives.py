@@ -13,6 +13,7 @@ from pydantic import Field, field_validator, model_validator
 from scipy import stats
 
 import jasp
+from jasp_stats import safe_mean, safe_std, safe_var
 
 from ._common import (
     extract_numeric_column,
@@ -175,10 +176,10 @@ def _step_sample_desc_random(
 @jasp.step(cache="auto")
 def _step_compute_desc_stats(values: np.ndarray) -> dict[str, Any]:
     n = int(len(values))
-    mean = float(np.mean(values))
+    mean = safe_mean(values)
     q0, q1, med, q3, q4 = r_quantile(values, [0.0, 0.25, 0.5, 0.75, 1.0], qtype=2).tolist()
-    sd = float(np.std(values, ddof=1)) if n > 1 else math.nan
-    var = float(np.var(values, ddof=1)) if n > 1 else math.nan
+    sd = safe_std(values, ddof=1) if n > 1 else math.nan
+    var = safe_var(values, ddof=1) if n > 1 else math.nan
     uniq, counts = np.unique(values, return_counts=True)
     max_c = int(np.max(counts))
     if max_c <= 1 and len(uniq) == n:

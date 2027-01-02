@@ -279,19 +279,19 @@ def _delta_population_layers(
 
     areas = (
         alt.Chart(df)
-        .mark_area(opacity=0.22)
+        .mark_area(opacity=0.22, clip=True)
         .encode(
             x=alt.X("x:Q", title="X", scale=alt.Scale(domain=x_dom)),
-            y=alt.Y("y:Q", title="Density"),
+            y=alt.Y("y:Q", title="Density", stack=None, scale=alt.Scale(zero=True)),
             color=alt.Color("Group:N", title="Group", legend=alt.Legend(title="Group")),
         )
     )
     lines = (
         alt.Chart(df)
-        .mark_line(strokeWidth=2.0)
+        .mark_line(strokeWidth=2.0, clip=True)
         .encode(
             x=alt.X("x:Q", title="X", scale=alt.Scale(domain=x_dom)),
-            y=alt.Y("y:Q", title="Density"),
+            y=alt.Y("y:Q", title="Density", scale=alt.Scale(zero=True)),
             color=alt.Color("Group:N", title="Group", legend=alt.Legend(title="Group")),
             tooltip=[
                 alt.Tooltip("Group:N", title="Group"),
@@ -303,7 +303,7 @@ def _delta_population_layers(
     means_df = pl.DataFrame({"x": [mu_c, mu_e], "Group": ["Control", "Experimental"]})
     rules = (
         alt.Chart(means_df)
-        .mark_rule(strokeDash=[5, 3], strokeWidth=1.4)
+        .mark_rule(strokeDash=[5, 3], strokeWidth=1.4, clip=True)
         .encode(
             x=alt.X("x:Q", title="X"),
             color=alt.Color("Group:N", title="Group", legend=alt.Legend(title="Group")),

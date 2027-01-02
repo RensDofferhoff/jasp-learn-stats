@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import textwrap
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -245,8 +247,50 @@ def _selected_option_key(opts: LSTDecisionTreeOptions) -> tuple[str, ...] | None
     return tuple(parts)
 
 
+_COL_CX: dict[int, float] = {
+    0: 0.65,
+    1: 2.02,
+    2: 3.39,
+    3: 4.76,
+    4: 6.13,
+    5: 7.45,
+    6: 9.72,
+    7: 13.06,
+}
+_COL_HW: dict[int, float] = {
+    0: 0.52,
+    1: 0.52,
+    2: 0.52,
+    3: 0.52,
+    4: 0.52,
+    5: 0.46,
+    6: 1.45,
+    7: 1.55,
+}
+_COL_WRAP: dict[int, int] = {
+    0: 12,
+    1: 12,
+    2: 12,
+    3: 12,
+    4: 11,
+    5: 10,
+    6: 32,
+    7: 35,
+}
+
+
+def _wrap_tree_label(text: str, col_idx: int) -> str:
+    width = _COL_WRAP.get(col_idx, 20)
+    if len(text) <= width:
+        return text
+    # Allow wrapping cleanly after attached slashes (e.g. "biserial/point-biserial") without altering " / ".
+    spaced = re.sub(r"(\S)/(\S)", r"\1/ \2", text)
+    lines = textwrap.wrap(spaced, width=width, break_long_words=False, break_on_hyphens=True)
+    return "\n".join(re.sub(r"(\S)/ (\S)", r"\1/\2", line).strip() for line in lines)
+
+
 def _build_decision_tree_chart(active_path: DecisionPath, is_nonparam: bool) -> alt.LayerChart:
-    """Build a theme-free horizontal hierarchical tree diagram highlighting the active decision path."""
+    """Build a crisp, theme-free horizontal boxed flowchart highlighting the active decision path."""
     # Assign leaf rows 0..N-1 cleanly and position internal nodes at mean y of their leaves.
     node_leaves: dict[tuple[str, ...], list[int]] = {}
     for row_idx, dp in enumerate(_DECISION_PATHS):
@@ -255,94 +299,142 @@ def _build_decision_tree_chart(active_path: DecisionPath, is_nonparam: bool) -> 
             node_leaves.setdefault(prefix, []).append(row_idx)
 
     active_prefixes = {active_path.key[:d] for d in range(1, len(active_path.key) + 1)}
-    max_depth = 6  # Q1..Q6 depth -> 0..5, Parametric -> 6, Non-param -> 7
+    box_hh = 0.42
+    chart_w = 1160
+    chart_h = 760
+    y_dom = [float(len(_DECISION_PATHS)) - 0.3, -2.0]
+    y_span = y_dom[0] - y_dom[1]
+    px_per_y = float(chart_h) / y_span
+    line_h_px = 10.0
+    hdr_line_h_px = 11.5
 
     node_rows: list[dict[str, Any]] = []
     edge_rows: list[dict[str, Any]] = []
-    edge_id = 0
 
-    for prefix, leaf_indices in node_leaves.items():
-        x_pos = len(prefix) - 1
-        y_pos = sum(leaf_indices) / float(len(leaf_indices))
-        is_act = prefix in active_prefixes
+    def _add_node(col_idx: int, y_pos: float, full_label: str, status: str) -> None:
+        cx = _COL_CX[col_idx]
+        hw = _COL_HW[col_idx]
+        wrapped = _wrap_tree_label(full_label, col_idx)
+        n_lines = wrapped.count("\n") + 1
+        # Vega multi-line `baseline="middle"` anchors the first line at `y`; shift up by half the extra lines.
+        y_text = y_pos - ((n_lines - 1) * 0.5) * (line_h_px / px_per_y)
         node_rows.append(
             {
-                "x": float(x_pos),
-                "y": float(y_pos),
-                "label": prefix[-1],
-                "status": "Selected Path" if is_act else "Other Paths",
+                "cx": cx,
+                "x_lo": cx - hw,
+                "x_hi": cx + hw,
+                "y": y_pos,
+                "y_text": y_text,
+                "y_lo": y_pos - box_hh,
+                "y_hi": y_pos + box_hh,
+                "label": full_label,
+                "wrapped": wrapped,
+                "status": status,
             }
         )
+
+    def _add_edge(p_col: int, p_y: float, c_col: int, c_y: float, status: str) -> None:
+        edge_rows.append(
+            {
+                "x1": _COL_CX[p_col] + _COL_HW[p_col],
+                "y1": p_y,
+                "x2": _COL_CX[c_col] - _COL_HW[c_col],
+                "y2": c_y,
+                "status": status,
+            }
+        )
+
+    for prefix, leaf_indices in node_leaves.items():
+        col_idx = len(prefix) - 1
+        y_pos = sum(leaf_indices) / float(len(leaf_indices))
+        is_act = prefix in active_prefixes
+        status = "Selected Path" if is_act else "Other Paths"
+        _add_node(col_idx, y_pos, prefix[-1], status)
         if len(prefix) > 1:
             parent = prefix[:-1]
             p_leaves = node_leaves[parent]
             py = sum(p_leaves) / float(len(p_leaves))
-            px = float(len(parent) - 1)
-            est = "Selected Path" if is_act else "Other Paths"
-            edge_rows.append({"eid": edge_id, "x": px, "y": py, "status": est})
-            edge_rows.append({"eid": edge_id, "x": float(x_pos), "y": float(y_pos), "status": est})
-            edge_id += 1
+            p_col = len(parent) - 1
+            _add_edge(p_col, py, col_idx, y_pos, status)
 
-    # Add leaf parametric & optional non-parametric test nodes
+    # Add leaf parametric (col 6) & optional non-parametric test nodes (col 7)
     for row_idx, dp in enumerate(_DECISION_PATHS):
         y_pos = float(row_idx)
-        parent_x = float(len(dp.key) - 1)
+        parent_col = len(dp.key) - 1
         is_row_act = dp.key == active_path.key
-        param_x = float(max_depth)
-        param_act = is_row_act
-        p_status = "Selected Path" if param_act else "Other Paths"
-        node_rows.append({"x": param_x, "y": y_pos, "label": dp.parametric, "status": p_status})
-        edge_rows.append({"eid": edge_id, "x": parent_x, "y": y_pos, "status": p_status})
-        edge_rows.append({"eid": edge_id, "x": param_x, "y": y_pos, "status": p_status})
-        edge_id += 1
+        p_status = "Selected Path" if is_row_act else "Other Paths"
+        _add_node(6, y_pos, dp.parametric, p_status)
+        _add_edge(parent_col, y_pos, 6, y_pos, p_status)
 
         if dp.nonparametric is not None:
-            np_x = float(max_depth + 1.35)
-            np_act = is_row_act and is_nonparam
-            np_status = "Selected Path" if np_act else "Other Paths"
-            node_rows.append({"x": np_x, "y": y_pos, "label": dp.nonparametric, "status": np_status})
-            edge_rows.append({"eid": edge_id, "x": param_x, "y": y_pos, "status": np_status})
-            edge_rows.append({"eid": edge_id, "x": np_x, "y": y_pos, "status": np_status})
-            edge_id += 1
+            np_status = "Selected Path" if (is_row_act and is_nonparam) else "Other Paths"
+            _add_node(7, y_pos, dp.nonparametric, np_status)
+            _add_edge(6, y_pos, 7, y_pos, np_status)
 
-    # Stage headers across top
+    # Two-line wrapped column headers centered over each column
     headers = [
-        (0.0, "Outcome N"),
-        (1.0, "Outcome Type"),
-        (2.0, "Predictors N"),
-        (3.0, "Predictor Type"),
-        (4.0, "Categories / Design"),
-        (5.0, "Design"),
-        (float(max_depth), "Parametric Test"),
-        (float(max_depth + 1.35), "Non-parametric Alternative"),
+        (0, "Outcome\nVariables"),
+        (1, "Outcome\nType"),
+        (2, "Predictor\nVariables"),
+        (3, "Predictor\nType"),
+        (4, "Predictor\nCategories"),
+        (5, "Design /\nEntities"),
+        (6, "Parametric\nTest"),
+        (7, "Non-parametric\nAlternative"),
     ]
+    hdr_y = -1.25 - 0.5 * (hdr_line_h_px / px_per_y)
     hdr_df = pl.DataFrame(
-        [{"x": hx, "y": -0.9, "label": htxt} for hx, htxt in headers]
+        [{"cx": _COL_CX[ci], "y": hdr_y, "label": htxt} for ci, htxt in headers]
     )
 
     edges_df = pl.DataFrame(edge_rows)
     nodes_df = pl.DataFrame(node_rows)
 
-    x_dom = [-0.5, float(max_depth + 2.4)]
-    y_dom = [float(len(_DECISION_PATHS)) - 0.3, -1.5]
+    x_dom = [0.0, 14.80]
+    status_domain = ["Selected Path", "Other Paths"]
+    status_range = ["#2CA02C", "#1F77B4"]
+    color_scale = alt.Scale(domain=status_domain, range=status_range)
+    status_color = alt.Color(
+        "status:N",
+        title="Decision Path",
+        sort=status_domain,
+        scale=color_scale,
+        legend=alt.Legend(title="Decision Path"),
+    )
 
     edges_layer = (
         alt.Chart(edges_df)
-        .mark_line(strokeWidth=1.5, opacity=0.65)
+        .mark_rule(strokeWidth=1.6, opacity=0.75, clip=True)
         .encode(
-            x=alt.X("x:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
-            y=alt.Y("y:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
-            detail="eid:N",
-            color=alt.Color("status:N", title="Path", legend=alt.Legend(title="Path")),
+            x=alt.X("x1:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
+            x2="x2:Q",
+            y=alt.Y("y1:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
+            y2="y2:Q",
+            color=status_color,
         )
     )
-    pts_layer = (
+    boxes_layer = (
         alt.Chart(nodes_df)
-        .mark_circle(size=90, opacity=0.9)
+        .mark_rect(cornerRadius=4, fillOpacity=0.18, strokeOpacity=0.92, strokeWidth=1.5, clip=True)
         .encode(
-            x=alt.X("x:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
-            y=alt.Y("y:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
-            color=alt.Color("status:N", title="Path", legend=alt.Legend(title="Path")),
+            x=alt.X("x_lo:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
+            x2="x_hi:Q",
+            y=alt.Y("y_lo:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
+            y2="y_hi:Q",
+            fill=alt.Fill(
+                "status:N",
+                title="Decision Path",
+                sort=status_domain,
+                scale=color_scale,
+                legend=alt.Legend(title="Decision Path"),
+            ),
+            stroke=alt.Stroke(
+                "status:N",
+                title="Decision Path",
+                sort=status_domain,
+                scale=color_scale,
+                legend=alt.Legend(title="Decision Path"),
+            ),
             tooltip=[
                 alt.Tooltip("label:N", title="Step / Test"),
                 alt.Tooltip("status:N", title="Status"),
@@ -351,24 +443,28 @@ def _build_decision_tree_chart(active_path: DecisionPath, is_nonparam: bool) -> 
     )
     lbl_layer = (
         alt.Chart(nodes_df)
-        .mark_text(dx=6, align="left", baseline="middle", fontSize=9.5)
+        .mark_text(align="center", baseline="middle", fontSize=8.5, lineHeight=line_h_px, lineBreak="\n", clip=True)
         .encode(
-            x=alt.X("x:Q", title=""),
-            y=alt.Y("y:Q", title=""),
-            text="label:N",
+            x=alt.X("cx:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
+            y=alt.Y("y_text:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
+            text="wrapped:N",
         )
     )
     hdr_layer = (
         alt.Chart(hdr_df)
-        .mark_text(fontSize=10.5, fontWeight="bold", align="left")
-        .encode(x=alt.X("x:Q", title=""), y=alt.Y("y:Q", title=""), text="label:N")
+        .mark_text(align="center", baseline="middle", fontSize=10.0, lineHeight=hdr_line_h_px, fontWeight="bold", lineBreak="\n", clip=True)
+        .encode(
+            x=alt.X("cx:Q", title="", axis=None, scale=alt.Scale(domain=x_dom)),
+            y=alt.Y("y:Q", title="", axis=None, scale=alt.Scale(domain=y_dom)),
+            text="label:N",
+        )
     )
 
     return (
-        alt.layer(edges_layer, pts_layer, lbl_layer, hdr_layer)
-        .resolve_scale(color="shared")
-        .resolve_legend(color="shared")
-        .properties(width=920, height=580)
+        alt.layer(edges_layer, boxes_layer, lbl_layer, hdr_layer)
+        .resolve_scale(color="shared", fill="shared", stroke="shared")
+        .resolve_legend(color="shared", fill="shared", stroke="shared")
+        .properties(width=chart_w, height=chart_h)
     )
 
 
@@ -433,8 +529,8 @@ def lst_decision_tree(
             "plots/decision_tree",
             title="Statistical Test Decision Tree",
             spec_or_chart=_build_decision_tree_chart(match, is_nonparam),
-            width=920,
-            height=580,
+            width=1160,
+            height=760,
         )
 
     return report

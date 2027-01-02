@@ -16,6 +16,8 @@ import jasp
 from jasp_stats import safe_mean, safe_std, safe_var
 
 from ._common import (
+    _discrete_palette_scale,
+    _normalize_vlines,
     extract_numeric_column,
     histogram_bin_edges,
     prebinned_histogram_chart,
@@ -208,39 +210,72 @@ def _step_compute_desc_stats(values: np.ndarray) -> dict[str, Any]:
     }
 
 
-def _stat_overlay_vlines(summary: dict[str, Any], stat_opt: str) -> list[tuple[float, str]]:
+def _stat_overlay_vlines(summary: dict[str, Any], stat_opt: str) -> list[dict[str, Any]]:
     if stat_opt == "LSdescMean":
-        return [(summary["mean"], f"Mean = {summary['mean']:.2f}")]
+        lbl = f"Mean = {summary['mean']:.2f}"
+        return [{"x": summary["mean"], "series": lbl, "label": lbl, "tag": ""}]
     if stat_opt == "LSdescMedian":
-        return [(summary["median"], f"Median = {summary['median']:.2f}")]
+        lbl = f"Median = {summary['median']:.2f}"
+        return [{"x": summary["median"], "series": lbl, "label": lbl, "tag": ""}]
     if stat_opt == "LSdescMode":
-        return [(m, f"Mode = {m:.2f}") for m in summary["modes"][:4]]
+        return [
+            {"x": m, "series": f"Mode = {m:.2f}", "label": f"Mode = {m:.2f}", "tag": ""}
+            for m in summary["modes"][:4]
+        ]
     if stat_opt == "LSdescMMM":
         out = [
-            (summary["mean"], f"Mean = {summary['mean']:.2f}"),
-            (summary["median"], f"Median = {summary['median']:.2f}"),
+            {"x": summary["mean"], "series": f"Mean = {summary['mean']:.2f}", "label": f"Mean = {summary['mean']:.2f}", "tag": ""},
+            {"x": summary["median"], "series": f"Median = {summary['median']:.2f}", "label": f"Median = {summary['median']:.2f}", "tag": ""},
         ]
         for m in summary["modes"][:2]:
-            out.append((m, f"Mode = {m:.2f}"))
+            lbl = f"Mode = {m:.2f}"
+            out.append({"x": m, "series": lbl, "label": lbl, "tag": ""})
         return out
     if stat_opt == "LSdescRange":
         return [
-            (summary["min"], f"Min = {summary['min']:.2f}"),
-            (summary["max"], f"Max = {summary['max']:.2f}"),
+            {"x": summary["min"], "series": f"Min = {summary['min']:.2f}", "label": f"Min = {summary['min']:.2f}", "tag": ""},
+            {"x": summary["max"], "series": f"Max = {summary['max']:.2f}", "label": f"Max = {summary['max']:.2f}", "tag": ""},
         ]
     if stat_opt == "LSdescQR":
         return [
-            (summary["q1"], f"Q1 = {summary['q1']:.2f}"),
-            (summary["median"], f"Median = {summary['median']:.2f}"),
-            (summary["q3"], f"Q3 = {summary['q3']:.2f}"),
+            {"x": summary["q1"], "series": f"Q1 = {summary['q1']:.2f}", "label": f"Q1 = {summary['q1']:.2f}", "tag": ""},
+            {"x": summary["median"], "series": f"Median = {summary['median']:.2f}", "label": f"Median = {summary['median']:.2f}", "tag": ""},
+            {"x": summary["q3"], "series": f"Q3 = {summary['q3']:.2f}", "label": f"Q3 = {summary['q3']:.2f}", "tag": ""},
         ]
-    if stat_opt == "LSdescSD" and math.isfinite(summary["sd"]):
-        m, s = summary["mean"], summary["sd"]
-        return [
-            (m - s, f"-1 SD = {m - s:.2f}"),
-            (m, f"Mean = {m:.2f}"),
-            (m + s, f"+1 SD = {m + s:.2f}"),
-        ]
+    if stat_opt == "LSdescSD" and math.isfinite(summary["sd"]) and summary["sd"] > 0.0:
+        m, s = float(summary["mean"]), float(summary["sd"])
+        lo, hi = float(summary["min"]), float(summary["max"])
+        k_lo = max(-4, min(-1, math.floor((lo - m) / s)))
+        k_hi = min(4, max(1, math.ceil((hi - m) / s)))
+        # Emit Mean first, then symmetric ±1 SD, ±2 SD, ... so legend order matches abs(k).
+        ks_ordered: list[int] = [0]
+        for step in range(1, max(abs(k_lo), abs(k_hi)) + 1):
+            if -step >= k_lo:
+                ks_ordered.append(-step)
+            if step <= k_hi:
+                ks_ordered.append(step)
+        out_sd: list[dict[str, Any]] = []
+        for k in ks_ordered:
+            xv = m + k * s
+            if k == 0:
+                out_sd.append(
+                    {
+                        "x": xv,
+                        "series": f"Mean = {m:.2f}",
+                        "label": f"Mean = {m:.2f} (SD = {s:.2f})",
+                        "tag": "Mean",
+                    }
+                )
+            else:
+                out_sd.append(
+                    {
+                        "x": xv,
+                        "series": f"±{abs(k)} SD",
+                        "label": f"{k:+d} SD = {xv:.2f}",
+                        "tag": f"{k:+d} SD",
+                    }
+                )
+        return out_sd
     return []
 
 
@@ -248,36 +283,89 @@ def _build_desc_barplot_chart(
     values: np.ndarray,
     *,
     x_label: str,
-    vlines: list[tuple[float, str]],
+    vlines: list[dict[str, Any]],
+    color_palette: str | None = None,
 ) -> alt.LayerChart | alt.Chart:
     uniq, counts = np.unique(values, return_counts=True)
+    max_c = int(np.max(counts)) if len(counts) > 0 else 1
+    v_rows, series_order, has_tags = _normalize_vlines(vlines)
+    y_top = float(max_c) * (1.18 if has_tags else 1.08)
+    y_scale = alt.Scale(domain=[0.0, y_top])
+
     df = pl.DataFrame({"x": uniq.tolist(), "count": counts.astype(int).tolist()})
     bars = (
         alt.Chart(df)
-        .mark_bar(opacity=0.80, strokeWidth=0.6)
+        .mark_bar(opacity=0.80, strokeWidth=0.6, clip=True)
         .encode(
             x=alt.X("x:Q", title=x_label),
-            y=alt.Y("count:Q", title="Count", scale=alt.Scale(zero=True)),
+            y=alt.Y("count:Q", title="Count", scale=y_scale),
             tooltip=[
                 alt.Tooltip("x:Q", title=x_label),
                 alt.Tooltip("count:Q", title="Count"),
             ],
         )
     )
-    if not vlines:
+    if not v_rows:
         return bars.properties(width=520, height=320)
-    v_df = pl.DataFrame([{"x": float(vx), "label": str(vl)} for vx, vl in vlines])
-    rules = (
-        alt.Chart(v_df)
-        .mark_rule(strokeWidth=2.0, strokeDash=[5, 3])
-        .encode(
-            x=alt.X("x:Q", title=x_label),
-            color=alt.Color("label:N", title="Statistic", legend=alt.Legend(title="Statistic")),
-            tooltip=[alt.Tooltip("label:N", title="Statistic"), alt.Tooltip("x:Q", format=".3f", title="Value")],
+    v_df = pl.DataFrame(v_rows)
+    c_scale = _discrete_palette_scale(color_palette, series_order)
+    c_kw: dict[str, Any] = {
+        "title": "Summary",
+        "sort": series_order,
+        "legend": alt.Legend(title="Summary"),
+    }
+    if c_scale is not alt.Undefined:
+        c_kw["scale"] = c_scale
+    color_enc = alt.Color("series:N", **c_kw)
+    layers: list[alt.Chart] = [bars]
+    if has_tags:
+        v_rule_df = v_df.with_columns(
+            pl.lit(0.0).alias("y0"),
+            pl.lit(float(max_c) * 1.04).alias("y1"),
         )
-    )
+        layers.append(
+            alt.Chart(v_rule_df)
+            .mark_rule(strokeWidth=2.0, strokeDash=[5, 3], clip=True)
+            .encode(
+                x=alt.X("x:Q", title=x_label),
+                y=alt.Y("y0:Q", title="Count", scale=y_scale),
+                y2="y1:Q",
+                color=color_enc,
+                tooltip=[
+                    alt.Tooltip("label:N", title="Statistic"),
+                    alt.Tooltip("x:Q", format=".3f", title="Value"),
+                ],
+            )
+        )
+        tag_df = v_df.filter(pl.col("tag") != "").with_columns(
+            pl.lit(float(max_c) * 1.06).alias("y_lbl")
+        )
+        if tag_df.height > 0:
+            layers.append(
+                alt.Chart(tag_df)
+                .mark_text(align="center", baseline="bottom", fontSize=9.5, fontWeight="bold")
+                .encode(
+                    x=alt.X("x:Q", title=x_label),
+                    y=alt.Y("y_lbl:Q", title="Count", scale=y_scale),
+                    text="tag:N",
+                    color=color_enc,
+                )
+            )
+    else:
+        layers.append(
+            alt.Chart(v_df)
+            .mark_rule(strokeWidth=2.0, strokeDash=[5, 3], clip=True)
+            .encode(
+                x=alt.X("x:Q", title=x_label),
+                color=color_enc,
+                tooltip=[
+                    alt.Tooltip("label:N", title="Statistic"),
+                    alt.Tooltip("x:Q", format=".3f", title="Value"),
+                ],
+            )
+        )
     return (
-        alt.layer(bars, rules)
+        alt.layer(*layers)
         .resolve_scale(color="shared")
         .resolve_legend(color="shared")
         .properties(width=520, height=320)
@@ -290,10 +378,17 @@ def _build_desc_dotplot_chart(
     x_label: str,
     row_ids: np.ndarray | None,
     show_rugs: bool,
-    vlines: list[tuple[float, str]],
+    vlines: list[dict[str, Any]],
+    color_palette: str | None = None,
 ) -> alt.LayerChart | alt.Chart:
     n_bins = max(8, min(40, int(round(math.sqrt(len(values)) * 2))))
     coords = stacked_dotplot_coords(values, n_bins=n_bins, row_ids=row_ids)
+    max_y = int(coords.get_column("y").max()) if coords.height > 0 else 1
+    v_rows, series_order, has_tags = _normalize_vlines(vlines)
+    y_pad = max(1.5, math.ceil(max_y * (0.22 if has_tags else 0.14)))
+    y_top = float(max_y) + float(y_pad)
+    y_scale = alt.Scale(domain=[0.0, y_top])
+
     tt = [
         alt.Tooltip("raw_x:Q", format=".3f", title=x_label),
         alt.Tooltip("y:Q", title="Stack Count"),
@@ -302,10 +397,10 @@ def _build_desc_dotplot_chart(
         tt.insert(0, alt.Tooltip("_row_id:Q", title="Row"))
     dots = (
         alt.Chart(coords)
-        .mark_circle(size=55, opacity=0.82)
+        .mark_circle(size=55, opacity=0.82, clip=True)
         .encode(
-            x=alt.X("x:Q", title=x_label),
-            y=alt.Y("y:Q", title="Count", scale=alt.Scale(zero=True)),
+            x=alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False)),
+            y=alt.Y("y:Q", title="Count", scale=y_scale),
             tooltip=tt,
         )
     )
@@ -315,24 +410,70 @@ def _build_desc_dotplot_chart(
         rug_df = pl.DataFrame({"x": rug_vals.tolist(), "y": [0.0] * len(rug_vals)})
         layers.append(
             alt.Chart(rug_df)
-            .mark_tick(thickness=1.2, size=8, opacity=0.55)
-            .encode(x=alt.X("x:Q", title=x_label), y=alt.Y("y:Q", title="Count"))
+            .mark_tick(thickness=1.2, size=8, opacity=0.55, clip=True)
+            .encode(x=alt.X("x:Q", title=x_label), y=alt.Y("y:Q", title="Count", scale=y_scale))
         )
-    if vlines:
-        v_df = pl.DataFrame([{"x": float(vx), "label": str(vl)} for vx, vl in vlines])
-        layers.append(
-            alt.Chart(v_df)
-            .mark_rule(strokeWidth=2.0, strokeDash=[5, 3])
-            .encode(
-                x=alt.X("x:Q", title=x_label),
-                color=alt.Color("label:N", title="Statistic", legend=alt.Legend(title="Statistic")),
-                tooltip=[alt.Tooltip("label:N", title="Statistic"), alt.Tooltip("x:Q", format=".3f", title="Value")],
+    if v_rows:
+        v_df = pl.DataFrame(v_rows)
+        c_scale = _discrete_palette_scale(color_palette, series_order)
+        c_kw: dict[str, Any] = {
+            "title": "Summary",
+            "sort": series_order,
+            "legend": alt.Legend(title="Summary"),
+        }
+        if c_scale is not alt.Undefined:
+            c_kw["scale"] = c_scale
+        color_enc = alt.Color("series:N", **c_kw)
+        if has_tags:
+            v_rule_df = v_df.with_columns(
+                pl.lit(0.0).alias("y0"),
+                pl.lit(float(max_y) + 0.45 * float(y_pad)).alias("y1"),
             )
-        )
+            layers.append(
+                alt.Chart(v_rule_df)
+                .mark_rule(strokeWidth=2.0, strokeDash=[5, 3], clip=True)
+                .encode(
+                    x=alt.X("x:Q", title=x_label),
+                    y=alt.Y("y0:Q", title="Count", scale=y_scale),
+                    y2="y1:Q",
+                    color=color_enc,
+                    tooltip=[
+                        alt.Tooltip("label:N", title="Statistic"),
+                        alt.Tooltip("x:Q", format=".3f", title="Value"),
+                    ],
+                )
+            )
+            tag_df = v_df.filter(pl.col("tag") != "").with_columns(
+                pl.lit(float(max_y) + 0.55 * float(y_pad)).alias("y_lbl")
+            )
+            if tag_df.height > 0:
+                layers.append(
+                    alt.Chart(tag_df)
+                    .mark_text(align="center", baseline="bottom", fontSize=9.5, fontWeight="bold")
+                    .encode(
+                        x=alt.X("x:Q", title=x_label),
+                        y=alt.Y("y_lbl:Q", title="Count", scale=y_scale),
+                        text="tag:N",
+                        color=color_enc,
+                    )
+                )
+        else:
+            layers.append(
+                alt.Chart(v_df)
+                .mark_rule(strokeWidth=2.0, strokeDash=[5, 3], clip=True)
+                .encode(
+                    x=alt.X("x:Q", title=x_label),
+                    color=color_enc,
+                    tooltip=[
+                        alt.Tooltip("label:N", title="Statistic"),
+                        alt.Tooltip("x:Q", format=".3f", title="Value"),
+                    ],
+                )
+            )
     if len(layers) == 1:
         return dots.properties(width=520, height=320)
     chart = alt.layer(*layers).properties(width=520, height=320)
-    if vlines:
+    if v_rows:
         chart = chart.resolve_scale(color="shared").resolve_legend(color="shared")
     return chart
 
@@ -486,7 +627,12 @@ def lst_descriptives(data: jasp.Dataset, opts: LSTDescriptivesOptions) -> jasp.R
             report.plot(
                 "plots/barplot",
                 title="Barplot",
-                spec_or_chart=_build_desc_barplot_chart(values, x_label=var_label, vlines=vlines),
+                spec_or_chart=_build_desc_barplot_chart(
+                    values,
+                    x_label=var_label,
+                    vlines=vlines,
+                    color_palette=opts.desc_color_palette,
+                ),
                 width=520,
                 height=320,
             )
@@ -498,8 +644,10 @@ def lst_descriptives(data: jasp.Dataset, opts: LSTDescriptivesOptions) -> jasp.R
                 bin_width_type=opts.desc_bin_width_type,
                 manual_bins=opts.desc_number_of_bins,
                 density=use_dens,
+                show_density_curve=use_dens,
                 show_rugs=opts.ls_desc_hist_bar_rugs,
                 vlines=vlines,
+                color_palette=opts.desc_color_palette,
                 width=520,
                 height=320,
             )
@@ -521,6 +669,7 @@ def lst_descriptives(data: jasp.Dataset, opts: LSTDescriptivesOptions) -> jasp.R
                 row_ids=row_ids,
                 show_rugs=opts.ls_desc_dot_plot_rugs,
                 vlines=vlines,
+                color_palette=opts.desc_color_palette,
             ),
             width=520,
             height=320,

@@ -1359,3 +1359,178 @@ def test_lst_distributions_empty_dataset_emits_output_dataset() -> None:
     assert df_b.height == 40 and df_b.columns == ["sim_binom_0"]
 
 
+# ── Batch 3A P0 Visual-Parity Regression Tests ───────────────────────────────
+
+
+def test_p0_desc_density_curve_and_outer_sd_lines() -> None:
+    """LSdescHistDens + LSdescSD overlays KDE density curve and outer SD reference lines."""
+    res = jasp.testing.run(
+        lst_descriptives,
+        _empty_df(),
+        {
+            "lstDescDataType": "dataRandom",
+            "lstDescSampleDistType": "lstSampleDistCont",
+            "LSdescContinuousDistributions": "skewedNormal",
+            "lstDescSampleN": 60,
+            "lstDescSampleSeed": 123,
+            "skewedNormalDistributionLocation": 0.0,
+            "skewedNormalDistributionScale": 2.0,
+            "skewedNormalDistributionShape": 5.0,
+            "LSdescStatistics": "LSdescSD",
+            "LSdescHistBar": True,
+            "LSdescHistCountOrDens": "LSdescHistDens",
+            "LSdescHistBarRugs": True,
+            "descBinWidthType": "scott",
+            "LSdescDotPlot": True,
+            "LSdescDotPlotRugs": True,
+            "descColorPalette": "ggplot2",
+        },
+    )
+    hist_spec = res.plot("plots/histogram").spec
+    layers = hist_spec["layer"]
+    datasets = hist_spec.get("datasets", {})
+    mark_types = [ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"] for ly in layers]
+    assert "bar" in mark_types
+    assert "line" in mark_types, "Density histogram must overlay a smooth KDE density curve"
+    assert "rule" in mark_types
+    assert "text" in mark_types
+
+    # Verify KDE curve has >= 50 points and clip=True
+    line_layer = next(ly for ly in layers if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "line")
+    assert line_layer["mark"].get("clip") is True
+    line_rows = datasets[line_layer["data"]["name"]]
+    assert len(line_rows) >= 50
+
+    # Verify outer SD reference lines beyond +/-1 SD (e.g. -2 SD, +2 SD, +3 SD)
+    rule_layer = next(ly for ly in layers if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "rule")
+    rule_rows = datasets[rule_layer["data"]["name"]]
+    tags = {r["tag"] for r in rule_rows}
+    assert {"-2 SD", "-1 SD", "Mean", "+1 SD", "+2 SD"}.issubset(tags)
+
+    # Verify dotplot also includes outer SD lines and padded y-domain (unclipped top dots)
+    dot_spec = res.plot("plots/dotplot").spec
+    dot_layers = dot_spec["layer"]
+    dot_datasets = dot_spec.get("datasets", {})
+    pts_layer = next(ly for ly in dot_layers if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "circle")
+    pts_rows = dot_datasets[pts_layer["data"]["name"]]
+    max_stack = max(r["y"] for r in pts_rows)
+    y_dom = pts_layer["encoding"]["y"]["scale"]["domain"]
+    assert y_dom[0] == 0.0 and y_dom[1] > max_stack
+    dot_rule = next(ly for ly in dot_layers if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "rule")
+    dot_tags = {r["tag"] for r in dot_datasets[dot_rule["data"]["name"]]}
+    assert {"-2 SD", "-1 SD", "Mean", "+1 SD", "+2 SD"}.issubset(dot_tags)
+
+
+def test_p0_effsize_delta_area_unstacked() -> None:
+    """Cohen's delta overlapping density areas must set stack=None so fills do not stack."""
+    for combine in (False, True):
+        res = jasp.testing.run(
+            ls_effect_sizes,
+            _empty_df(),
+            {
+                "effectSize": "delta",
+                "inputPopulation": True,
+                "muC": 10.0,
+                "muE": 12.0,
+                "sigma": 2.5,
+                "simulateData": True,
+                "simulateDataN": 60,
+                "plotCombine": combine,
+                "setSeed": True,
+                "seed": 7,
+            },
+        )
+        plot_id = "plots/combined" if combine else "plots/population"
+        spec = res.plot(plot_id).spec
+        area_layers = [
+            ly for ly in spec["layer"]
+            if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "area"
+        ]
+        assert len(area_layers) == 1
+        y_enc = area_layers[0]["encoding"]["y"]
+        assert "stack" in y_enc and y_enc["stack"] is None
+        assert area_layers[0]["mark"].get("clip") is True
+
+
+def test_p0_dtree_boxed_non_overlapping_layout() -> None:
+    """Decision tree uses boxed nodes, wrapped untruncated text, and box-clipped edges."""
+    res = jasp.testing.run(
+        lst_decision_tree,
+        _empty_df(),
+        {
+            "nOutcomeVariables": "nOutcomeOne",
+            "typeOutcomeVariables": "typeOutcomeCont",
+            "nPredictor": "onePredictor",
+            "typePredictor": "typePredictorCat",
+            "nCatPredictor": "nCatPredictorTwoPlus",
+            "repCatPredictor": "repCatPredictor",
+            "parametricTest": "nonparametric",
+            "displayFullTree": True,
+        },
+    )
+    spec = res.plot("plots/decision_tree").spec
+    layers = spec["layer"]
+    datasets = spec.get("datasets", {})
+    mark_types = [ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"] for ly in layers]
+    assert mark_types == ["rule", "rect", "text", "text"]
+
+    # Edges terminate strictly at box boundaries (x1 <= x2 with positive horizontal span, never inside boxes)
+    edge_rows = datasets[layers[0]["data"]["name"]]
+    box_rows = datasets[layers[1]["data"]["name"]]
+    box_rights = {round(r["x_hi"], 4) for r in box_rows}
+    box_lefts = {round(r["x_lo"], 4) for r in box_rows}
+    for e in edge_rows:
+        assert round(e["x1"], 4) in box_rights
+        assert round(e["x2"], 4) in box_lefts
+        assert e["x2"] > e["x1"]
+
+    # Zero ellipsis truncation in wrapped node labels and lineBreak="\n" enabled
+    assert layers[2]["mark"].get("lineBreak") == "\n"
+    for r in box_rows:
+        assert "\u2026" not in r["wrapped"] and "..." not in r["wrapped"]
+        assert r["wrapped"].replace("\n", " ") == r["label"] or r["wrapped"].replace("\n", "") == r["label"]
+
+
+def test_p0_sv_finite_padded_y_and_mean_rules() -> None:
+    """Finite Sample Variability dotplots pad y-domain above max stack and emit sample mean rules in all 7 panels."""
+    res = jasp.testing.run(
+        lst_sample_variability,
+        _empty_df(),
+        {
+            "svParentSizeType": "svParentFinite",
+            "svParentSize": 60,
+            "cltParentDistribution": "normal",
+            "cltMean": 10.0,
+            "cltStdDev": 2.0,
+            "cltSampleSize": 7,
+            "cltSampleAmount": 7,
+            "cltSampleSeed": 302,
+            "svSampleShowType": "all",
+            "parentShow": True,
+            "samplesShow": True,
+        },
+    )
+    # 1. Parent finite dotplot has padded y-domain
+    pop_spec = res.plot("plots/parent_distribution").spec
+    pop_pts = pop_spec["layer"][0]
+    pop_rows = pop_spec["datasets"][pop_pts["data"]["name"]]
+    pop_max_y = max(r["y"] for r in pop_rows)
+    pop_y_dom = pop_pts["encoding"]["y"]["scale"]["domain"]
+    assert pop_y_dom[0] == 0.0 and pop_y_dom[1] > pop_max_y
+
+    # 2. All 7 sample panels have padded y-domain AND a vertical mean rule
+    samp_spec = res.plot("plots/samples").spec
+    panels = samp_spec["concat"]
+    assert len(panels) == 7
+    samp_ds = samp_spec["datasets"]
+    for p in panels:
+        mtypes = [ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"] for ly in p["layer"]]
+        assert "circle" in mtypes and "rule" in mtypes
+        pts_ly = p["layer"][0]
+        p_rows = samp_ds[pts_ly["data"]["name"]]
+        p_max_y = max(r["y"] for r in p_rows)
+        p_y_dom = pts_ly["encoding"]["y"]["scale"]["domain"]
+        assert p_y_dom[0] == 0.0 and p_y_dom[1] > p_max_y
+
+
+

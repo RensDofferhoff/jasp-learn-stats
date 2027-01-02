@@ -904,12 +904,18 @@ def _build_finite_dotplot_chart(
             statuses.append("Population")
 
     df = coords.with_columns(pl.Series("status", statuses))
+    max_y = int(coords.get_column("y").max()) if coords.height > 0 else 1
+    y_top = float(max_y + max(1, math.ceil(max_y * 0.15)))
+    x_title = "Value" if distribution != "binomial" else ""
+    x_scale = alt.Scale(zero=False)
+    y_scale = alt.Scale(domain=[0.0, y_top])
+
     pts = (
         alt.Chart(df)
-        .mark_circle(size=55, opacity=0.88)
+        .mark_circle(size=45, opacity=0.88, clip=True)
         .encode(
-            x=alt.X("x:Q", title="Value" if distribution != "binomial" else ""),
-            y=alt.Y("y:Q", title="Count", scale=alt.Scale(zero=True)),
+            x=alt.X("x:Q", title=x_title, scale=x_scale),
+            y=alt.Y("y:Q", title="Count", scale=y_scale),
             color=alt.Color("status:N", title="Status", legend=alt.Legend(title="Status")),
             tooltip=[
                 alt.Tooltip("raw_x:Q", format=".3f", title="Value"),
@@ -923,8 +929,8 @@ def _build_finite_dotplot_chart(
         m_val = float(np.mean(focus_vals))
         layers.append(
             alt.Chart(pl.DataFrame({"x": [m_val]}))
-            .mark_rule(strokeDash=[4, 3], strokeWidth=1.8)
-            .encode(x=alt.X("x:Q", title="Value"))
+            .mark_rule(strokeDash=[4, 3], strokeWidth=1.8, clip=True)
+            .encode(x=alt.X("x:Q", title=x_title, scale=x_scale))
         )
     return alt.layer(*layers).properties(width=width, height=height, title=title)
 

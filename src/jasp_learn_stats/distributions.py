@@ -712,6 +712,7 @@ def _build_ecdf_chart(
     var_label: str,
     *,
     fitted_cdf: tuple[np.ndarray, np.ndarray] | None = None,
+    discrete_cdf: bool = False,
 ) -> alt.LayerChart | alt.Chart:
     sorted_x = np.sort(values)
     n = len(sorted_x)
@@ -738,7 +739,7 @@ def _build_ecdf_chart(
         emp_enc["color"] = alt.Color("series:N", title="Curve", legend=alt.Legend(title="Curve"))
     layers: list[alt.Chart] = [
         alt.Chart(emp_df)
-        .mark_line(interpolate="step-after", strokeWidth=2.0)
+        .mark_line(interpolate="step-after", strokeWidth=2.0, clip=True)
         .encode(**emp_enc)
     ]
     if fitted_cdf is not None:
@@ -750,9 +751,12 @@ def _build_ecdf_chart(
                 "series": ["Theoretical CDF"] * len(gx),
             }
         )
+        fit_mark_kw: dict[str, Any] = {"strokeDash": [5, 3], "strokeWidth": 2.0, "clip": True}
+        if discrete_cdf:
+            fit_mark_kw["interpolate"] = "step-after"
         layers.append(
             alt.Chart(fit_df)
-            .mark_line(strokeDash=[5, 3], strokeWidth=2.0)
+            .mark_line(**fit_mark_kw)
             .encode(
                 x=alt.X("x:Q", title=x_title),
                 y=alt.Y("y:Q", title=y_title),
@@ -762,7 +766,7 @@ def _build_ecdf_chart(
     rug_df = pl.DataFrame({"x": sorted_x[:2000].tolist(), "y": [0.0] * min(n, 2000)})
     layers.append(
         alt.Chart(rug_df)
-        .mark_tick(thickness=1.0, size=7, opacity=0.5)
+        .mark_tick(thickness=1.0, size=7, opacity=0.5, clip=True)
         .encode(x=alt.X("x:Q", title=x_title), y=alt.Y("y:Q", title=y_title))
     )
     chart = alt.layer(*layers).properties(width=500, height=300)
@@ -1599,7 +1603,12 @@ def lst_binom_dist(data: jasp.Dataset, opts: LSTBinomDistOptions) -> jasp.Report
                 report.plot(
                     "plots/fit_cdf",
                     title="Empirical vs. Theoretical CDF",
-                    spec_or_chart=_build_ecdf_chart(values, var_label, fitted_cdf=(ks_cdf.astype(np.float64), theo_cdf)),
+                    spec_or_chart=_build_ecdf_chart(
+                        values,
+                        var_label,
+                        fitted_cdf=(ks_cdf.astype(np.float64), theo_cdf),
+                        discrete_cdf=True,
+                    ),
                     width=500,
                     height=300,
                 )
